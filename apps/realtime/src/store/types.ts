@@ -36,6 +36,10 @@ export interface StoredSession {
   endsAt: number;
   paused: boolean;
   remainingMsWhenPaused: number;
+  /** Timestamp when the current pause began (only while `paused`). */
+  pausedAt?: number;
+  /** Accumulated paused milliseconds for the current question. */
+  pausedTotalMs?: number;
   settings: GameSettings;
   questions: QuestionInput[];
   /** Shuffled right-hand texts for `matching` questions keyed by questionIndex. */

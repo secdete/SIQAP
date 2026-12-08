@@ -327,6 +327,7 @@ export class GameManager {
       endsAt: 0,
       paused: false,
       remainingMsWhenPaused: 0,
+      pausedTotalMs: 0,
       settings: defaultSettings,
       questions,
       matchingRightOptions,
@@ -735,7 +736,11 @@ export class GameManager {
     const remainingMs = Math.max(session.endsAt - now, 0);
 
     this.clearTimers(pin);
-    await this.store.updateSession(pin, { paused: true, remainingMsWhenPaused: remainingMs });
+    await this.store.updateSession(pin, {
+      paused: true,
+      remainingMsWhenPaused: remainingMs,
+      pausedAt: now,
+    });
 
     this.io.to(`game:${pin}`).emit("game:phase", {
       phase: "QUESTION_ACTIVE",
@@ -754,8 +759,14 @@ export class GameManager {
     const now = Date.now();
     const remainingMs = session.remainingMsWhenPaused;
     const newEndsAt = now + remainingMs;
+    const pausedTotalMs = (session.pausedTotalMs ?? 0) + (now - (session.pausedAt ?? now));
 
-    await this.store.updateSession(pin, { paused: false, endsAt: newEndsAt, remainingMsWhenPaused: 0 });
+    await this.store.updateSession(pin, {
+      paused: false,
+      endsAt: newEndsAt,
+      remainingMsWhenPaused: 0,
+      pausedTotalMs,
+    });
 
     this.io.to(`game:${pin}`).emit("game:phase", {
       phase: "QUESTION_ACTIVE",
@@ -963,11 +974,16 @@ export class GameManager {
     if (session.questionIndex !== questionIndex) return { ok: false, error: "INVALID_PHASE" };
 
     const now = Date.now();
-    if (now > session.endsAt) {
+    // A paused clock is frozen: answers stay open until the host resumes.
+    if (!session.paused && now > session.endsAt) {
       return { ok: false, error: "TIME_UP" };
     }
 
-    const responseMs = Math.max(now - session.startedAt, 0);
+    // Exclude paused time so a pause never costs players points.
+    const pauseMs =
+      (session.pausedTotalMs ?? 0) +
+      (session.paused ? now - (session.pausedAt ?? now) : 0);
+    const responseMs = Math.max(now - session.startedAt - pauseMs, 0);
 
     const storedAnswer: StoredAnswer = {
       playerId,
@@ -1050,6 +1066,7 @@ export class GameManager {
       endsAt,
       paused: false,
       remainingMsWhenPaused: 0,
+      pausedTotalMs: 0,
     });
 
     this.io.to(`game:${pin}`).emit("game:phase", {

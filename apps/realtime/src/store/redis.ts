@@ -58,6 +58,8 @@ export class RedisSessionStore implements SessionStore {
         endsAt: session.endsAt.toString(),
         paused: session.paused ? "1" : "0",
         remainingMsWhenPaused: session.remainingMsWhenPaused.toString(),
+        pausedAt: session.pausedAt != null ? session.pausedAt.toString() : "",
+        pausedTotalMs: (session.pausedTotalMs ?? 0).toString(),
         settings: JSON.stringify(session.settings),
         questions: JSON.stringify(session.questions),
         ...(session.matchingRightOptions
@@ -86,6 +88,8 @@ export class RedisSessionStore implements SessionStore {
       endsAt: Number(data.endsAt),
       paused: data.paused === "1",
       remainingMsWhenPaused: Number(data.remainingMsWhenPaused),
+      pausedAt: data.pausedAt ? Number(data.pausedAt) : undefined,
+      pausedTotalMs: data.pausedTotalMs ? Number(data.pausedTotalMs) : 0,
       settings: JSON.parse(data.settings),
       questions: JSON.parse(data.questions),
       matchingRightOptions: data.matchingRightOptions
@@ -104,6 +108,10 @@ export class RedisSessionStore implements SessionStore {
     if (patch.endsAt !== undefined) updateObj.endsAt = patch.endsAt.toString();
     if (patch.paused !== undefined) updateObj.paused = patch.paused ? "1" : "0";
     if (patch.remainingMsWhenPaused !== undefined) updateObj.remainingMsWhenPaused = patch.remainingMsWhenPaused.toString();
+    if (patch.pausedAt !== undefined) {
+      updateObj.pausedAt = patch.pausedAt != null ? patch.pausedAt.toString() : "";
+    }
+    if (patch.pausedTotalMs !== undefined) updateObj.pausedTotalMs = patch.pausedTotalMs.toString();
     if (patch.hostSocketId !== undefined) updateObj.hostSocketId = patch.hostSocketId;
     if (patch.hostDisconnectedAt !== undefined) updateObj.hostDisconnectedAt = patch.hostDisconnectedAt.toString();
     if (patch.settings !== undefined) updateObj.settings = JSON.stringify(patch.settings);

@@ -89,6 +89,35 @@ describe("GameManager State Machine", () => {
     const recorded = await store.getAnswers(pin, 0);
     expect(recorded.find((a) => a.playerId === playerId)?.optionIndexes).toEqual([1]);
   });
+
+  it("accepts answers while paused after the deadline and excludes pause from responseMs", async () => {
+    const { pin, hostToken } = await gameManager.createGame("quiz-123");
+    const join = await gameManager.joinPlayer(pin, "Siti", "socket-1");
+    await gameManager.joinPlayer(pin, "Budi", "socket-2");
+
+    await store.updateSession(pin, {
+      phase: "QUESTION_ACTIVE",
+      startedAt: Date.now() - 1000,
+      endsAt: Date.now() + 19000,
+    });
+
+    expect((await gameManager.pauseGame(pin, hostToken)).ok).toBe(true);
+
+    // The original deadline passes while the clock is frozen.
+    await store.updateSession(pin, { endsAt: Date.now() - 1000 });
+
+    const ans = await gameManager.submitAnswer(pin, join.playerId!, 0, [0]);
+    expect(ans.ok).toBe(true);
+
+    const answer = (await store.getAnswers(pin, 0)).find((a) => a.playerId === join.playerId);
+    expect(answer).toBeDefined();
+    expect(answer!.responseMs).toBeLessThan(5000);
+
+    expect((await gameManager.resumeGame(pin, hostToken)).ok).toBe(true);
+    const session = await store.getSession(pin);
+    expect(session!.paused).toBe(false);
+    expect(session!.endsAt).toBeGreaterThan(Date.now());
+  });
 });
 
 describe("GameManager host rejoin snapshot", () => {
