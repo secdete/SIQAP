@@ -8,6 +8,7 @@ import { ChevronDown, Menu, X } from "lucide-react";
 import { ScrollRevealTitle } from "@/components/ScrollRevealTitle";
 import {
   SiqapMascot,
+  CartoonChicken,
   CartoonStar,
   CartoonBolt,
   CartoonTrophy,
@@ -69,7 +70,8 @@ export default function HomePage() {
         />
         <div className="max-w-[1440px] mx-auto h-24 px-6 sm:px-12 lg:px-20 flex items-center justify-between">
           {/* Merek SIQAP [985] */}
-          <Link href="/" className="flex items-center">
+          <Link href="/" className="flex items-center gap-2.5 group">
+            <CartoonChicken size={48} />
             <span className="font-brand text-[36px] tracking-[0.06em] text-siqap-orange select-none leading-none">
               SIQAP
             </span>
@@ -89,6 +91,12 @@ export default function HomePage() {
             >
               Demo kuis
             </a>
+            <Link
+              href="/games"
+              className="hover:text-siqap-orange transition-colors"
+            >
+              Games SD/SMP/SMA
+            </Link>
           </nav>
 
           {/* Akses kuis [990] */}
@@ -144,6 +152,13 @@ export default function HomePage() {
             >
               Demo kuis
             </a>
+            <Link
+              href="/games"
+              onClick={() => setMobileMenuOpen(false)}
+              className="py-3 text-[16px] font-semibold text-white hover:text-siqap-orange transition-colors"
+            >
+              Games SD / SMP / SMA
+            </Link>
             <Link
               href="/join"
               onClick={() => setMobileMenuOpen(false)}
@@ -216,6 +231,14 @@ export default function HomePage() {
               transition={{ duration: 0.55, delay: 0.35 }}
               className="flex flex-wrap items-center gap-3 pt-2"
             >
+              <motion.div whileHover={{ scale: 1.03, y: -2 }} whileTap={{ scale: 0.97 }}>
+                <Link
+                  href="/games"
+                  className="h-[52px] px-6 bg-siqap-orange hover:bg-siqap-orange-hover text-siqap-navy font-black text-[16px] rounded-xl flex items-center justify-center transition shadow-md"
+                >
+                  Games SD / SMP / SMA
+                </Link>
+              </motion.div>
               <motion.div whileHover={{ scale: 1.03, y: -2 }} whileTap={{ scale: 0.97 }}>
                 <Link
                   href="/quizzes"

@@ -20,7 +20,7 @@ const CreateQuizBody = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(1000).optional(),
   coverUrl: z.string().url().optional(),
-  questions: z.array(QuestionInput.omit({ id: true })).min(1).max(50),
+  questions: z.array(QuestionInput.omit({ id: true })).min(1).max(100),
 });
 
 const mockQuizzes: StoredQuiz[] = [

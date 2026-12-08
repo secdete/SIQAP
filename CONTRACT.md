@@ -45,7 +45,15 @@ export const Pin = z.string().regex(/^\d{6}$/);
 export const Nickname = z.string().trim().min(2).max(20);
 export const OptionIndex = z.number().int().min(0).max(3);
 
-export const QuestionType = z.enum(["multiple_choice", "true_false"]);
+export const QuestionType = z.enum([
+  "multiple_choice",
+  "true_false",
+  "matching",
+  "essay",
+  "image_match",
+  "puzzle",
+  "memory",
+]);
 export const PointsMode = z.enum(["standard", "double", "none"]);
 
 export const GamePhase = z.enum([
@@ -64,7 +72,7 @@ export const QuestionInput = z.object({
   type: QuestionType,
   text: z.string().min(1).max(2000),
   imageUrl: z.string().url().optional(),
-  options: z.array(z.object({ text: z.string().min(1).max(500) })).min(2).max(4),
+  options: z.array(z.object({ text: z.string().min(1).max(500), matchText: z.string().min(1).max(500).optional(), icon: z.string().max(500).optional() })).min(1).max(6),
   correctIndexes: z.array(OptionIndex).min(1),   // MVP: UI hanya mengizinkan satu jawaban benar
   timeLimitSec: z.number().int().min(5).max(120).default(15),
   pointsMode: PointsMode.default("standard"),
@@ -187,6 +195,7 @@ export const QuestionShow = z.object({
   text: z.string(),
   imageUrl: z.string().url().optional(),
   options: z.array(z.string()),
+  matchOptions: z.array(z.string()).optional(), // kolom kanan (diacak) khusus tipe matching
   timeLimitSec: z.number().int(),
   startedAt: z.number(),            // ms epoch server
   endsAt: z.number(),               // ms epoch server

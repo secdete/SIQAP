@@ -401,4 +401,103 @@ describe("GameManager direct-advance flow", () => {
     const playerSnap = await gameManager.buildPlayerSnapshot(pin, siti.playerId!);
     expect(playerSnap.events.map((e) => e.event)).not.toContain("host:monitor");
   });
+
+  it("evaluates matching (tarik garis) questions with full and partial points", async () => {
+    const { pin, hostToken } = await gameManager.createGame("quiz-123");
+    const siti = await gameManager.joinPlayer(pin, "Siti", "socket-1");
+    const budi = await gameManager.joinPlayer(pin, "Budi", "socket-2");
+
+    // Inject a matching question directly into session store for deterministic verification
+    const session = (await store.getSession(pin))!;
+    await store.updateSession(pin, {
+      questions: [
+        {
+          id: "m1",
+          type: "matching",
+          text: "Jodohkan pasangan berikut!",
+          options: [
+            { text: "Indonesia", matchText: "Jakarta" },
+            { text: "Jepang", matchText: "Tokyo" },
+            { text: "Prancis", matchText: "Paris" },
+          ],
+          correctIndexes: [1, 2, 0],
+          timeLimitSec: 15,
+          pointsMode: "standard",
+        },
+      ],
+      matchingRightOptions: { 0: ["Paris", "Jakarta", "Tokyo"] },
+    });
+
+    await gameManager.startGame(pin, hostToken);
+    await vi.advanceTimersByTimeAsync(INTRO_DURATION_MS);
+
+    // Siti gets all 3 right ([1, 2, 0]); Budi gets 1 of 3 right ([1, 0, 2])
+    await vi.advanceTimersByTimeAsync(2_000);
+    await gameManager.submitAnswer(pin, siti.playerId!, 0, [1, 2, 0]);
+    await gameManager.submitAnswer(pin, budi.playerId!, 0, [1, 0, 2]);
+
+    const sitiPlayer = await store.getPlayer(pin, siti.playerId!);
+    const budiPlayer = await store.getPlayer(pin, budi.playerId!);
+    expect(sitiPlayer!.score).toBeGreaterThan(budiPlayer!.score);
+    expect(budiPlayer!.score).toBeGreaterThan(0);
+    expect(sitiPlayer!.streak).toBe(1);
+    expect(budiPlayer!.streak).toBe(0);
+    expect((await store.getSession(pin))?.phase).toBe("PODIUM");
+    expect(session.pin).toBe(pin);
+  });
+
+  it("evaluates essay keyword matching and puzzle/memory completion without leaking essay keys", async () => {
+    const { pin, hostToken } = await gameManager.createGame("quiz-123");
+    const siti = await gameManager.joinPlayer(pin, "Siti", "socket-1");
+    const budi = await gameManager.joinPlayer(pin, "Budi", "socket-2");
+
+    await store.updateSession(pin, {
+      questions: [
+        {
+          id: "e1",
+          type: "essay",
+          text: "Proses tumbuhan membuat makanan dengan cahaya matahari disebut?",
+          options: [{ text: "fotosintesis" }],
+          correctIndexes: [0],
+          timeLimitSec: 30,
+          pointsMode: "standard",
+        },
+        {
+          id: "p1",
+          type: "puzzle",
+          text: "Susun Puzzle 3x3!",
+          options: [{ text: "3:taman" }],
+          correctIndexes: [0],
+          timeLimitSec: 45,
+          pointsMode: "standard",
+        },
+      ],
+    });
+
+    await gameManager.startGame(pin, hostToken);
+    await vi.advanceTimersByTimeAsync(INTRO_DURATION_MS);
+
+    // Ensure player snapshot does NOT leak essay answer keyword
+    const snap = await gameManager.buildPlayerSnapshot(pin, siti.playerId!);
+    const qShow = snap.events.find((e) => e.event === "question:show");
+    expect(qShow?.payload).toMatchObject({ type: "essay", options: [] });
+
+    // Siti submits matching essay text; Budi submits wrong essay text
+    await vi.advanceTimersByTimeAsync(2_000);
+    await gameManager.submitAnswer(pin, siti.playerId!, 0, [0], "Proses Fotosintesis pada daun");
+    await gameManager.submitAnswer(pin, budi.playerId!, 0, [0], "Respirasi seluler");
+
+    expect((await store.getPlayer(pin, siti.playerId!))!.score).toBeGreaterThan(0);
+    expect((await store.getPlayer(pin, budi.playerId!))!.score).toBe(0);
+
+    // Next question is puzzle (index 1): [1] = solved, [0] = not solved
+    await vi.advanceTimersByTimeAsync(INTRO_DURATION_MS);
+    await vi.advanceTimersByTimeAsync(3_000);
+    await gameManager.submitAnswer(pin, siti.playerId!, 1, [1]);
+    await gameManager.submitAnswer(pin, budi.playerId!, 1, [0]);
+
+    expect((await store.getPlayer(pin, siti.playerId!))!.streak).toBe(2);
+    expect((await store.getPlayer(pin, budi.playerId!))!.score).toBe(0);
+    expect((await store.getSession(pin))?.phase).toBe("PODIUM");
+  });
 });

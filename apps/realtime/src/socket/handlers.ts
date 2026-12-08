@@ -269,13 +269,19 @@ export function registerSocketHandlers(_io: TypedServer, socket: TypedSocket, ga
       return ack({ ok: false, error: "INVALID_PAYLOAD", message: parse.error.message });
     }
 
-    const { pin, questionIndex, optionIndexes } = parse.data;
+    const { pin, questionIndex, optionIndexes, textAnswer } = parse.data;
     const playerId = (socket.data as any).playerId;
     if (!playerId) {
       return ack({ ok: false, error: "UNAUTHORIZED" });
     }
 
-    const result = await gameManager.submitAnswer(pin, playerId, questionIndex, optionIndexes);
+    const result = await gameManager.submitAnswer(
+      pin,
+      playerId,
+      questionIndex,
+      optionIndexes,
+      textAnswer
+    );
     if (!result.ok) {
       return ack({ ok: false, error: (result.error as ErrorCode) || "INVALID_PHASE" });
     }

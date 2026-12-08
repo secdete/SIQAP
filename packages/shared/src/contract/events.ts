@@ -40,6 +40,7 @@ export const PlayerAnswer = z.object({
   pin: Pin,
   questionIndex: z.number().int().min(0),
   optionIndexes: z.array(OptionIndex).min(1).max(4),
+  textAnswer: z.string().max(500).optional(),
 });
 export type PlayerAnswer = z.infer<typeof PlayerAnswer>;
 
@@ -85,6 +86,14 @@ export const QuestionShow = z.object({
   text: z.string(),
   imageUrl: z.string().url().optional(),
   options: z.array(z.string()),
+  optionIcons: z.array(z.string()).optional(),
+  matchOptions: z.array(z.string()).optional(),
+  puzzleConfig: z
+    .object({
+      gridSize: z.union([z.literal(3), z.literal(4)]),
+      theme: z.string(),
+    })
+    .optional(),
   timeLimitSec: z.number().int(),
   startedAt: z.number(),            // ms epoch server
   endsAt: z.number(),               // ms epoch server

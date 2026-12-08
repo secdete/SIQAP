@@ -21,15 +21,29 @@ import {
   Copy,
   Check,
   Play,
+  Upload,
+  Image as ImageIcon,
 } from "lucide-react";
 
 interface OptionItem {
   text: string;
+  matchText?: string;
+  icon?: string;
 }
 
+type BuilderQuestionType =
+  | "multiple_choice"
+  | "true_false"
+  | "matching"
+  | "essay"
+  | "image_match"
+  | "puzzle"
+  | "memory";
+
 interface QuestionFormItem {
-  type: "multiple_choice" | "true_false";
+  type: BuilderQuestionType;
   text: string;
+  imageUrl?: string;
   options: OptionItem[];
   correctIndexes: number[];
   timeLimitSec: number;
@@ -37,6 +51,113 @@ interface QuestionFormItem {
   explanation?: string;
   isAiGenerated?: boolean;
 }
+
+/**
+ * Center-crops and compresses an uploaded image file to a 540x540 square JPEG data URL
+ * so custom puzzle images stay lightweight (~40 KB) for Socket.IO and DB storage.
+ */
+/**
+ * Resizes an uploaded question image while preserving its original aspect ratio
+ * (max 720px on the longest side) so diagrams, formulas, and photos stay sharp
+ * without being cropped.
+ */
+function resizeThumbImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error("File bukan gambar yang valid."));
+      img.onload = () => {
+        const maxSide = 220;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Browser tidak mendukung pemrosesan gambar."));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", 0.8));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function resizeQuestionImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error("File bukan gambar yang valid."));
+      img.onload = () => {
+        const maxSide = 720;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Browser tidak mendukung pemrosesan gambar."));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function resizeImageToSquareDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Gagal membaca file gambar."));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error("File bukan gambar yang valid."));
+      img.onload = () => {
+        const size = 540;
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Browser tidak mendukung pemrosesan gambar."));
+          return;
+        }
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+const QUESTION_THEMES: { id: BuilderQuestionType; label: string; short: string }[] = [
+  { id: "multiple_choice", label: "ABCD (Pilihan Ganda)", short: "ABCD" },
+  { id: "matching", label: "Tarik Garis", short: "Tarik Garis" },
+  { id: "essay", label: "Esai", short: "Esai" },
+  { id: "image_match", label: "Cocokkan Gambar", short: "Gambar" },
+  { id: "puzzle", label: "Puzzle (3×3 / 4×4)", short: "Puzzle" },
+  { id: "memory", label: "Menghafal Gambar", short: "Memory" },
+];
+
+const QUICK_EMOJIS = ["☀️", "🌍", "🦁", "🦒", "🚆", "🍊", "⚛️", "🔬", "🧬", "🪐", "🌋", "🏆"];
 
 const OPTION_BADGES = [
   { label: "A", color: "bg-quiz-red text-white border-quiz-red" },
@@ -123,10 +244,196 @@ export default function CreateQuizPage() {
     setQuestions(updated);
   };
 
+  const handleMatchTextChange = (qIdx: number, oIdx: number, val: string) => {
+    const updated = [...questions];
+    updated[qIdx].options[oIdx].matchText = val;
+    setQuestions(updated);
+  };
+
+  const handleOptionIconChange = (qIdx: number, oIdx: number, val: string) => {
+    const updated = [...questions];
+    updated[qIdx].options[oIdx].icon = val;
+    setQuestions(updated);
+  };
+
+  const handleQuestionTypeChange = (
+    qIdx: number,
+    newType: BuilderQuestionType
+  ) => {
+    const updated = [...questions];
+    const current = updated[qIdx];
+    if (current.type === newType) return;
+
+    const defaultPrompts = new Set([
+      "Jodohkan pasangan yang tepat berikut ini!",
+      "Pilih gambar yang paling sesuai dengan soal berikut!",
+      "Susun potongan gambar ini menjadi utuh secepat mungkin!",
+      "Hafalkan dan cocokkan semua pasangan gambar berikut!",
+    ]);
+    const customText = defaultPrompts.has(current.text.trim()) ? "" : current.text;
+
+    if (newType === "matching") {
+      updated[qIdx] = {
+        ...current,
+        type: "matching",
+        imageUrl: undefined,
+        text: customText || "Jodohkan pasangan yang tepat berikut ini!",
+        options: [
+          { text: current.options[0]?.text || "", matchText: "" },
+          { text: current.options[1]?.text || "", matchText: "" },
+          { text: current.options[2]?.text || "", matchText: "" },
+        ],
+        correctIndexes: [0, 1, 2],
+      };
+    } else if (newType === "essay") {
+      updated[qIdx] = {
+        ...current,
+        type: "essay",
+        imageUrl: undefined,
+        text: customText,
+        options: [{ text: "" }],
+        correctIndexes: [0],
+        timeLimitSec: Math.max(current.timeLimitSec, 25),
+      };
+    } else if (newType === "image_match") {
+      updated[qIdx] = {
+        ...current,
+        type: "image_match",
+        imageUrl: undefined,
+        text: customText || "Pilih gambar yang paling sesuai dengan soal berikut!",
+        options: [
+          { text: "", icon: "☀️" },
+          { text: "", icon: "🌍" },
+          { text: "", icon: "🦁" },
+          { text: "", icon: "🚆" },
+        ],
+        correctIndexes: [0],
+      };
+    } else if (newType === "puzzle") {
+      updated[qIdx] = {
+        ...current,
+        type: "puzzle",
+        text: customText || "Susun potongan gambar ini menjadi utuh secepat mungkin!",
+        options: [{ text: "3", icon: "sd-park" }],
+        correctIndexes: [1],
+        timeLimitSec: Math.max(current.timeLimitSec, 45),
+      };
+    } else if (newType === "memory") {
+      updated[qIdx] = {
+        ...current,
+        type: "memory",
+        text: customText,
+        options: [
+          { text: "", icon: "8" },
+          { text: "" },
+          { text: "" },
+          { text: "" },
+        ],
+        correctIndexes: [0],
+        timeLimitSec: Math.max(current.timeLimitSec, 30),
+      };
+    } else {
+      updated[qIdx] = {
+        ...current,
+        type: "multiple_choice",
+        imageUrl: undefined,
+        text: customText,
+        options: [
+          { text: current.options[0]?.text || "" },
+          { text: current.options[1]?.text || "" },
+          { text: current.options[2]?.text || "" },
+          { text: current.options[3]?.text || "" },
+        ],
+        correctIndexes: [0],
+      };
+    }
+    setQuestions(updated);
+  };
+
+  const handleAddOptionItem = (qIdx: number, maxCount: number, item: OptionItem) => {
+    const updated = [...questions];
+    if (updated[qIdx].options.length >= maxCount) return;
+    updated[qIdx].options.push(item);
+    if (updated[qIdx].type === "matching") {
+      updated[qIdx].correctIndexes = updated[qIdx].options.map((_, i) => i);
+    }
+    setQuestions(updated);
+  };
+
+  const handleRemoveOptionItem = (qIdx: number, oIdx: number, minCount: number) => {
+    const updated = [...questions];
+    if (updated[qIdx].options.length <= minCount) return;
+    updated[qIdx].options.splice(oIdx, 1);
+    if (updated[qIdx].type === "matching") {
+      updated[qIdx].correctIndexes = updated[qIdx].options.map((_, i) => i);
+    }
+    setQuestions(updated);
+  };
+
   const handleCorrectIndexToggle = (qIdx: number, oIdx: number) => {
     const updated = [...questions];
     updated[qIdx].correctIndexes = [oIdx];
     setQuestions(updated);
+  };
+
+  const handleImageUrlChange = (qIdx: number, imageUrl: string | undefined) => {
+    const updated = [...questions];
+    updated[qIdx].imageUrl = imageUrl;
+    setQuestions(updated);
+  };
+
+  const handlePuzzleFileUpload = async (qIdx: number, file: File | null) => {
+    if (!file) return;
+    setSaveError(null);
+    if (!file.type.startsWith("image/")) {
+      setSaveError("Pilih file gambar (JPG, PNG, atau WebP).");
+      return;
+    }
+    try {
+      const dataUrl = await resizeImageToSquareDataUrl(file);
+      const updated = [...questions];
+      updated[qIdx].imageUrl = dataUrl;
+      updated[qIdx].options[0].icon = "custom";
+      setQuestions(updated);
+    } catch (err: unknown) {
+      setSaveError(err instanceof Error ? err.message : "Gagal memproses gambar puzzle.");
+    }
+  };
+
+  const handleQuestionImageUpload = async (qIdx: number, file: File | null) => {
+    if (!file) return;
+    setSaveError(null);
+    if (!file.type.startsWith("image/")) {
+      setSaveError("Pilih file gambar (JPG, PNG, atau WebP).");
+      return;
+    }
+    try {
+      const dataUrl = await resizeQuestionImageToDataUrl(file);
+      handleImageUrlChange(qIdx, dataUrl);
+    } catch (err: unknown) {
+      setSaveError(err instanceof Error ? err.message : "Gagal memproses gambar soal.");
+    }
+  };
+
+  const handleMatchingOptionImageUpload = async (
+    qIdx: number,
+    oIdx: number,
+    file: File | null
+  ) => {
+    if (!file) return;
+    setSaveError(null);
+    if (!file.type.startsWith("image/")) {
+      setSaveError("Pilih file gambar (JPG, PNG, atau WebP).");
+      return;
+    }
+    try {
+      const dataUrl = await resizeThumbImageToDataUrl(file);
+      const updated = [...questions];
+      updated[qIdx].options[oIdx].icon = dataUrl;
+      setQuestions(updated);
+    } catch (err: unknown) {
+      setSaveError(err instanceof Error ? err.message : "Gagal memproses gambar pasangan.");
+    }
   };
 
   const handleExplanationChange = (qIdx: number, val: string) => {
@@ -224,8 +531,21 @@ export default function CreateQuizPage() {
         return;
       }
       for (let j = 0; j < q.options.length; j++) {
-        if (!q.options[j].text.trim()) {
-          setSaveError(`Pilihan opsi ${j + 1} pada nomor ${i + 1} tidak boleh kosong.`);
+        if (q.type === "puzzle") continue;
+        if (q.type === "matching" && q.options[j].icon) {
+          // Left item has an uploaded image; text label is optional.
+        } else if (!q.options[j].text.trim()) {
+          setSaveError(
+            q.type === "matching"
+              ? `Item kiri pasangan ${j + 1} pada nomor ${i + 1} wajib diisi teks atau gambar.`
+              : q.type === "essay"
+                ? `Kunci jawaban esai nomor ${i + 1} tidak boleh kosong.`
+                : `Pilihan opsi ${j + 1} pada nomor ${i + 1} tidak boleh kosong.`
+          );
+          return;
+        }
+        if (q.type === "matching" && !q.options[j].matchText?.trim()) {
+          setSaveError(`Pasangan kanan baris ${j + 1} pada nomor ${i + 1} tidak boleh kosong.`);
           return;
         }
       }
@@ -244,9 +564,26 @@ export default function CreateQuizPage() {
         questions: questions.map((q) => ({
           type: q.type,
           text: q.text.trim(),
-          // Contract shape is [{ text }], not string[] — the game engine reads `o.text`.
-          options: q.options.map((o) => ({ text: o.text.trim() })),
-          correctIndexes: q.correctIndexes,
+          ...(q.imageUrl?.trim() ? { imageUrl: q.imageUrl.trim() } : {}),
+          options: q.options.map((o, oIdx) => ({
+            text:
+              o.text.trim() ||
+              (q.type === "matching" && o.icon
+                ? `Gambar #${oIdx + 1}`
+                : q.type === "memory" && o.icon
+                  ? `Kartu #${oIdx + 1}`
+                  : "3"),
+            ...(q.type === "matching" ? { matchText: o.matchText?.trim() || "" } : {}),
+            ...(o.icon ? { icon: o.icon } : {}),
+          })),
+          correctIndexes:
+            q.type === "matching"
+              ? q.options.map((_, idx) => idx)
+              : q.type === "puzzle"
+                ? [1]
+                : q.type === "essay"
+                  ? [0]
+                  : q.correctIndexes,
           timeLimitSec: q.timeLimitSec,
           pointsMode: q.pointsMode,
           explanation: q.explanation?.trim(),
@@ -492,10 +829,35 @@ export default function CreateQuizPage() {
               key={qIdx}
               className="bg-siqap-cream border-2 border-siqap-border rounded-3xl p-6 shadow-md relative"
             >
-              <div className="flex items-center justify-between pb-4 border-b border-siqap-border mb-4">
-                <span className="text-xs font-black uppercase tracking-wider bg-siqap-navy text-white px-3 py-1 rounded-xl">
-                  Nomor #{qIdx + 1}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-siqap-border mb-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider bg-siqap-navy text-white px-3 py-1 rounded-xl">
+                    Nomor #{qIdx + 1}
+                  </span>
+
+                  <div className="inline-flex flex-wrap rounded-xl bg-white border border-siqap-border p-0.5 text-[11px] font-bold gap-0.5">
+                    {QUESTION_THEMES.map((theme) => {
+                      const active =
+                        theme.id === "multiple_choice"
+                          ? q.type === "multiple_choice" || q.type === "true_false"
+                          : q.type === theme.id;
+                      return (
+                        <button
+                          key={theme.id}
+                          type="button"
+                          onClick={() => handleQuestionTypeChange(qIdx, theme.id)}
+                          className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
+                            active
+                              ? "bg-siqap-orange text-siqap-navy font-black"
+                              : "text-siqap-muted hover:text-siqap-navy"
+                          }`}
+                        >
+                          {theme.short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 <div className="flex items-center space-x-3">
                   <div className="flex items-center space-x-1.5 text-xs font-bold text-siqap-muted">
@@ -541,52 +903,555 @@ export default function CreateQuizPage() {
                   placeholder="Ketik teks pertanyaan di sini..."
                   className="w-full text-sm font-bold p-3.5 rounded-2xl bg-white border-2 border-siqap-border text-siqap-navy placeholder:text-siqap-muted focus:outline-none focus:border-siqap-orange transition"
                 />
+
+                {/* Optional Question Image for ABCD, Esai, Tarik Garis, Gambar */}
+                {q.type !== "puzzle" && q.type !== "memory" && (
+                  <div className="mt-2.5 rounded-2xl border border-dashed border-siqap-border bg-white/80 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-siqap-muted inline-flex items-center gap-1.5">
+                        <ImageIcon className="w-3.5 h-3.5 text-siqap-orange" />
+                        <span>Gambar Soal (Opsional — cocok untuk grafik, peta, rumus, atau foto)</span>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <label className="px-3 py-1.5 rounded-lg bg-siqap-cream hover:bg-siqap-orange hover:text-siqap-navy border border-siqap-border text-siqap-navy font-black text-xs inline-flex items-center gap-1.5 cursor-pointer transition">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{q.imageUrl ? "Ganti Gambar" : "Upload Gambar"}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] ?? null;
+                              void handleQuestionImageUpload(qIdx, file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {q.imageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleImageUrlChange(qIdx, undefined)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-siqap-border text-quiz-red hover:bg-quiz-red/10 font-bold text-xs cursor-pointer transition"
+                          >
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <input
+                      type="url"
+                      value={q.imageUrl?.startsWith("data:") ? "" : q.imageUrl || ""}
+                      onChange={(e) =>
+                        handleImageUrlChange(qIdx, e.target.value.trim() || undefined)
+                      }
+                      placeholder="Atau tempel link gambar (https://...) untuk soal ini"
+                      className="w-full text-xs font-semibold px-3 py-2 rounded-lg bg-siqap-cream/60 border border-siqap-border text-siqap-navy placeholder:text-siqap-muted focus:outline-none focus:border-siqap-orange"
+                    />
+
+                    {q.imageUrl && (
+                      <div className="pt-1">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={q.imageUrl}
+                          alt={`Preview gambar soal nomor ${qIdx + 1}`}
+                          className="max-h-48 w-auto rounded-xl border-2 border-siqap-border object-contain bg-siqap-cream"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Options 4 Grid (Kahoot Option Colors) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-                {q.options.map((opt, oIdx) => {
-                  const isCorrect = q.correctIndexes.includes(oIdx);
-                  const badge = OPTION_BADGES[oIdx % OPTION_BADGES.length];
+              {/* Options per selected theme */}
+              {q.type === "matching" ? (
+                <div className="space-y-3 mb-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-siqap-orange-dark">
+                      Pasangan Tarik Garis (bisa pakai gambar di kolom kiri, maks 6 pasangan)
+                    </span>
+                    {q.options.length < 6 && (
+                      <button
+                        type="button"
+                        onClick={() => handleAddOptionItem(qIdx, 6, { text: "", matchText: "" })}
+                        className="text-xs font-black text-siqap-navy hover:text-siqap-orange-dark inline-flex items-center space-x-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Tambah Pasangan</span>
+                      </button>
+                    )}
+                  </div>
 
-                  return (
-                    <div
-                      key={oIdx}
-                      className={`p-3 rounded-2xl border-2 flex items-center space-x-3 transition ${
-                        isCorrect
-                          ? "bg-quiz-green/10 border-quiz-green ring-2 ring-quiz-green/20"
-                          : "bg-white border-siqap-border"
-                      }`}
-                    >
-                      <span className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-sm border ${badge.color}`}>
-                        {badge.label}
-                      </span>
+                  {q.options.map((opt, oIdx) => {
+                    const badge = OPTION_BADGES[oIdx % OPTION_BADGES.length];
+                    return (
+                      <div
+                        key={oIdx}
+                        className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_auto] items-center gap-2 p-3 rounded-2xl bg-white border-2 border-siqap-border"
+                      >
+                        <div className="flex items-center space-x-2">
+                          <span
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0 border ${badge.color}`}
+                          >
+                            {oIdx + 1}
+                          </span>
+                          {opt.icon ? (
+                            <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-siqap-border bg-siqap-cream shrink-0">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={opt.icon}
+                                alt={`Gambar item ${oIdx + 1}`}
+                                className="w-full h-full object-contain"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleOptionIconChange(qIdx, oIdx, "")}
+                                title="Hapus gambar"
+                                className="absolute top-0 right-0 w-4 h-4 bg-quiz-red text-white flex items-center justify-center text-[10px] font-black cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          ) : (
+                            <label
+                              title="Upload gambar untuk item kiri ini"
+                              className="w-10 h-10 rounded-xl border border-dashed border-siqap-border bg-siqap-cream/70 hover:border-siqap-orange flex items-center justify-center text-siqap-muted hover:text-siqap-orange cursor-pointer shrink-0 transition"
+                            >
+                              <ImageIcon className="w-4 h-4" />
+                              <input
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0] ?? null;
+                                  void handleMatchingOptionImageUpload(qIdx, oIdx, file);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                          )}
+                          <input
+                            type="text"
+                            value={opt.text}
+                            onChange={(e) => handleOptionTextChange(qIdx, oIdx, e.target.value)}
+                            placeholder={
+                              opt.icon
+                                ? "Label opsional (boleh kosong)"
+                                : `Item kiri #${oIdx + 1} (atau upload gambar)`
+                            }
+                            className="flex-1 text-xs font-bold text-siqap-navy-dark bg-transparent focus:outline-none"
+                          />
+                        </div>
 
+                        <span className="hidden sm:inline text-xs font-black text-siqap-orange-dark px-1">
+                          ↔
+                        </span>
+
+                        <input
+                          type="text"
+                          value={opt.matchText || ""}
+                          onChange={(e) => handleMatchTextChange(qIdx, oIdx, e.target.value)}
+                          placeholder={`Pasangan benar #${oIdx + 1}`}
+                          className="w-full text-xs font-bold text-siqap-navy bg-siqap-cream/60 px-3 py-2 rounded-xl border border-siqap-border focus:outline-none focus:border-siqap-orange"
+                        />
+
+                        {q.options.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveOptionItem(qIdx, oIdx, 2)}
+                            className="p-1.5 text-quiz-red hover:text-quiz-red-dark cursor-pointer justify-self-end"
+                            title="Hapus pasangan"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : q.type === "essay" ? (
+                <div className="space-y-3 mb-4 bg-white border-2 border-siqap-border rounded-2xl p-4">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-siqap-orange-dark">
+                      Kunci Jawaban Esai (tidak peka huruf besar/kecil)
+                    </span>
+                    {q.options.length < 4 && (
+                      <button
+                        type="button"
+                        onClick={() => handleAddOptionItem(qIdx, 4, { text: "" })}
+                        className="text-xs font-black text-siqap-navy hover:text-siqap-orange-dark inline-flex items-center space-x-1 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Alternatif Jawaban</span>
+                      </button>
+                    )}
+                  </div>
+                  {q.options.map((opt, oIdx) => (
+                    <div key={oIdx} className="flex items-center gap-2">
                       <input
                         type="text"
                         value={opt.text}
                         onChange={(e) => handleOptionTextChange(qIdx, oIdx, e.target.value)}
-                        placeholder={`Teks jawaban ${badge.label}`}
-                        className="flex-1 text-xs font-bold text-siqap-navy-dark bg-transparent focus:outline-none"
+                        placeholder={
+                          oIdx === 0
+                            ? "Contoh: Fotosintesis"
+                            : `Alternatif jawaban benar #${oIdx + 1}`
+                        }
+                        className="flex-1 text-xs font-bold p-2.5 rounded-xl bg-siqap-cream/60 border border-siqap-border text-siqap-navy focus:outline-none focus:border-siqap-orange"
+                      />
+                      {q.options.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveOptionItem(qIdx, oIdx, 1)}
+                          className="p-1.5 text-quiz-red hover:text-quiz-red-dark cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : q.type === "puzzle" ? (
+                <div className="space-y-4 mb-4 bg-white border-2 border-siqap-border rounded-2xl p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-siqap-navy mb-1.5">
+                        Tingkat Kesulitan Puzzle
+                      </label>
+                      <select
+                        value={q.options[0]?.text || "3"}
+                        onChange={(e) => handleOptionTextChange(qIdx, 0, e.target.value)}
+                        className="w-full text-xs font-bold p-2.5 rounded-xl bg-siqap-cream border border-siqap-border text-siqap-navy focus:outline-none"
+                      >
+                        <option value="3">3×3 · 9 Keping (Mudah / SD)</option>
+                        <option value="4">4×4 · 16 Keping (Sulit / SMP)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-siqap-navy mb-1.5">
+                        Sumber Gambar Puzzle
+                      </label>
+                      <select
+                        value={q.imageUrl ? "custom" : q.options[0]?.icon || "sd-park"}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          handleOptionIconChange(qIdx, 0, val);
+                          if (val !== "custom") {
+                            handleImageUrlChange(qIdx, undefined);
+                          }
+                        }}
+                        className="w-full text-xs font-bold p-2.5 rounded-xl bg-siqap-cream border border-siqap-border text-siqap-navy focus:outline-none"
+                      >
+                        <option value="custom">Upload Gambar Sendiri / URL</option>
+                        <option value="sd-park">Ilustrasi: Taman &amp; Sekolah Ceria (SD)</option>
+                        <option value="smp-space">Ilustrasi: Tata Surya &amp; Sains (SMP)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Upload Custom Image or Paste Image URL */}
+                  <div className="rounded-xl border-2 border-dashed border-siqap-border bg-siqap-cream/50 p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-siqap-navy inline-flex items-center gap-1.5">
+                        <ImageIcon className="w-4 h-4 text-siqap-orange" />
+                        <span>Upload Foto/Gambar untuk Dijadikan Puzzle</span>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <label className="px-3 py-1.5 rounded-lg bg-siqap-orange hover:bg-siqap-orange-hover text-siqap-navy font-black text-xs inline-flex items-center gap-1.5 cursor-pointer transition">
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>{q.imageUrl ? "Ganti Gambar" : "Pilih Gambar"}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] ?? null;
+                              void handlePuzzleFileUpload(qIdx, file);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {q.imageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleImageUrlChange(qIdx, undefined);
+                              handleOptionIconChange(qIdx, 0, "sd-park");
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-siqap-border text-quiz-red hover:bg-quiz-red/10 font-bold text-xs cursor-pointer transition"
+                          >
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <input
+                      type="url"
+                      value={q.imageUrl?.startsWith("data:") ? "" : q.imageUrl || ""}
+                      onChange={(e) => {
+                        const url = e.target.value.trim();
+                        handleImageUrlChange(qIdx, url || undefined);
+                        if (url) handleOptionIconChange(qIdx, 0, "custom");
+                      }}
+                      placeholder="Atau tempel link gambar (https://...) di sini"
+                      className="w-full text-xs font-semibold px-3 py-2 rounded-lg bg-white border border-siqap-border text-siqap-navy placeholder:text-siqap-muted focus:outline-none focus:border-siqap-orange"
+                    />
+
+                    {q.imageUrl && (
+                      <div className="flex flex-col sm:flex-row items-center gap-4 pt-1">
+                        <div className="relative w-36 h-36 rounded-xl overflow-hidden border-2 border-siqap-navy shadow-md shrink-0 bg-siqap-navy">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={q.imageUrl}
+                            alt="Preview gambar puzzle"
+                            className="w-full h-full object-cover"
+                          />
+                          {/* Grid slice overlay preview */}
+                          <div
+                            className="absolute inset-0 grid pointer-events-none"
+                            style={{
+                              gridTemplateColumns: `repeat(${q.options[0]?.text === "4" ? 4 : 3}, minmax(0, 1fr))`,
+                              gridTemplateRows: `repeat(${q.options[0]?.text === "4" ? 4 : 3}, minmax(0, 1fr))`,
+                            }}
+                          >
+                            {Array.from({
+                              length: (q.options[0]?.text === "4" ? 4 : 3) ** 2,
+                            }).map((_, cellIdx) => (
+                              <div
+                                key={cellIdx}
+                                className="border border-white/70"
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <div className="text-xs text-siqap-muted space-y-1 text-center sm:text-left">
+                          <p className="font-black text-siqap-navy">
+                            Gambar siap dipotong menjadi{" "}
+                            {q.options[0]?.text === "4" ? "16 keping (4×4)" : "9 keping (3×3)"}!
+                          </p>
+                          <p>
+                            Saat kuis dimulai, gambar ini otomatis diacak dan peserta harus menyusunnya kembali menjadi gambar utuh.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : q.type === "memory" ? (
+                <div className="space-y-4 mb-4">
+                  {/* Memory Image + Memorize Duration Box */}
+                  <div className="bg-white border-2 border-siqap-orange/60 rounded-2xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <span className="text-xs font-black text-siqap-navy uppercase tracking-wider block">
+                          Gambar yang Harus Dihafal Peserta
+                        </span>
+                        <span className="text-[11px] font-semibold text-siqap-muted">
+                          Gambar tampil utuh dulu beberapa detik, lalu otomatis ditutup saat pertanyaan muncul.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-siqap-muted">Durasi Hafal:</span>
+                        <select
+                          value={q.options[0]?.icon || "8"}
+                          onChange={(e) => handleOptionIconChange(qIdx, 0, e.target.value)}
+                          className="text-xs font-black px-2.5 py-1.5 rounded-xl bg-siqap-cream border border-siqap-border text-siqap-navy focus:outline-none"
+                        >
+                          <option value="5">5 Detik</option>
+                          <option value="8">8 Detik</option>
+                          <option value="10">10 Detik</option>
+                          <option value="15">15 Detik</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border-2 border-dashed border-siqap-border bg-siqap-cream/50 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-siqap-navy inline-flex items-center gap-1.5">
+                          <ImageIcon className="w-4 h-4 text-siqap-orange" />
+                          <span>Upload Gambar Hafalan (JPG/PNG/WebP)</span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <label className="px-3 py-1.5 rounded-lg bg-siqap-orange hover:bg-siqap-orange-hover text-siqap-navy font-black text-xs inline-flex items-center gap-1.5 cursor-pointer transition">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>{q.imageUrl ? "Ganti Gambar" : "Upload Gambar"}</span>
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] ?? null;
+                                void handleQuestionImageUpload(qIdx, file);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          {q.imageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleImageUrlChange(qIdx, undefined)}
+                              className="px-2.5 py-1.5 rounded-lg bg-white border border-siqap-border text-quiz-red hover:bg-quiz-red/10 font-bold text-xs cursor-pointer transition"
+                            >
+                              Hapus
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <input
+                        type="url"
+                        value={q.imageUrl?.startsWith("data:") ? "" : q.imageUrl || ""}
+                        onChange={(e) =>
+                          handleImageUrlChange(qIdx, e.target.value.trim() || undefined)
+                        }
+                        placeholder="Atau tempel link gambar (https://...) yang ingin dihafal"
+                        className="w-full text-xs font-semibold px-3 py-2 rounded-lg bg-white border border-siqap-border text-siqap-navy placeholder:text-siqap-muted focus:outline-none focus:border-siqap-orange"
                       />
 
-                      <button
-                        type="button"
-                        onClick={() => handleCorrectIndexToggle(qIdx, oIdx)}
-                        aria-pressed={isCorrect}
-                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black transition ${
-                          isCorrect
-                            ? "bg-quiz-green text-siqap-navy shadow-sm"
-                            : "border-2 border-siqap-muted/70 hover:border-quiz-green"
-                        }`}
-                        title={isCorrect ? "Kunci jawaban benar" : "Jadikan kunci jawaban"}
-                      >
-                        {isCorrect ? "✓" : ""}
-                      </button>
+                      {q.imageUrl && (
+                        <div className="pt-1">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={q.imageUrl}
+                            alt={`Preview gambar hafalan nomor ${qIdx + 1}`}
+                            className="max-h-52 w-auto mx-auto rounded-xl border-2 border-siqap-navy object-contain bg-white shadow-sm"
+                          />
+                        </div>
+                      )}
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+
+                  {/* 4 Multiple-Choice Answers about the memorized image */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {q.options.map((opt, oIdx) => {
+                      const isCorrect = q.correctIndexes.includes(oIdx);
+                      const badge = OPTION_BADGES[oIdx % OPTION_BADGES.length];
+                      return (
+                        <div
+                          key={oIdx}
+                          className={`p-3 rounded-2xl border-2 flex items-center space-x-2.5 transition ${
+                            isCorrect
+                              ? "bg-quiz-green/10 border-quiz-green ring-2 ring-quiz-green/20"
+                              : "bg-white border-siqap-border"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleCorrectIndexToggle(qIdx, oIdx)}
+                            title="Tandai sebagai jawaban benar"
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs shrink-0 border transition cursor-pointer ${
+                              isCorrect
+                                ? "bg-quiz-green text-siqap-navy-dark border-quiz-green shadow-md"
+                                : badge.color
+                            }`}
+                          >
+                            {isCorrect ? "✓" : badge.label}
+                          </button>
+                          <input
+                            type="text"
+                            value={opt.text}
+                            onChange={(e) => handleOptionTextChange(qIdx, oIdx, e.target.value)}
+                            placeholder={`Pilihan ${badge.label}...`}
+                            className="flex-1 text-xs font-bold text-siqap-navy-dark bg-transparent focus:outline-none"
+                          />
+                        </div>
+                      );
+                    })}
+                      </div>
+                </div>
+              ) : q.type === "image_match" ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                  {q.options.map((opt, oIdx) => {
+                    const isCorrect = q.correctIndexes.includes(oIdx);
+                    return (
+                      <div
+                        key={oIdx}
+                        className={`p-3 rounded-2xl border-2 flex items-center space-x-2.5 transition ${
+                          isCorrect
+                            ? "bg-quiz-green/10 border-quiz-green ring-2 ring-quiz-green/20"
+                            : "bg-white border-siqap-border"
+                        }`}
+                      >
+                        <select
+                          value={opt.icon || "☀️"}
+                          onChange={(e) => handleOptionIconChange(qIdx, oIdx, e.target.value)}
+                          className="text-2xl bg-siqap-cream border border-siqap-border rounded-xl px-1.5 py-1"
+                        >
+                          {QUICK_EMOJIS.map((em) => (
+                            <option key={em} value={em}>
+                              {em}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={opt.text}
+                          onChange={(e) => handleOptionTextChange(qIdx, oIdx, e.target.value)}
+                          placeholder={`Nama gambar ${oIdx + 1}`}
+                          className="flex-1 text-xs font-bold text-siqap-navy-dark bg-transparent focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleCorrectIndexToggle(qIdx, oIdx)}
+                          aria-pressed={isCorrect}
+                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black transition ${
+                            isCorrect
+                              ? "bg-quiz-green text-siqap-navy shadow-sm"
+                              : "border-2 border-siqap-muted/70 hover:border-quiz-green"
+                          }`}
+                        >
+                          {isCorrect ? "✓" : ""}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                  {q.options.map((opt, oIdx) => {
+                    const isCorrect = q.correctIndexes.includes(oIdx);
+                    const badge = OPTION_BADGES[oIdx % OPTION_BADGES.length];
+
+                    return (
+                      <div
+                        key={oIdx}
+                        className={`p-3 rounded-2xl border-2 flex items-center space-x-3 transition ${
+                          isCorrect
+                            ? "bg-quiz-green/10 border-quiz-green ring-2 ring-quiz-green/20"
+                            : "bg-white border-siqap-border"
+                        }`}
+                      >
+                        <span className={`w-10 h-10 rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-sm border ${badge.color}`}>
+                          {badge.label}
+                        </span>
+
+                        <input
+                          type="text"
+                          value={opt.text}
+                          onChange={(e) => handleOptionTextChange(qIdx, oIdx, e.target.value)}
+                          placeholder={`Teks jawaban ${badge.label}`}
+                          className="flex-1 text-xs font-bold text-siqap-navy-dark bg-transparent focus:outline-none"
+                        />
+
+                        <button
+                          type="button"
+                          onClick={() => handleCorrectIndexToggle(qIdx, oIdx)}
+                          aria-pressed={isCorrect}
+                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black transition ${
+                            isCorrect
+                              ? "bg-quiz-green text-siqap-navy shadow-sm"
+                              : "border-2 border-siqap-muted/70 hover:border-quiz-green"
+                          }`}
+                          title={isCorrect ? "Kunci jawaban benar" : "Jadikan kunci jawaban"}
+                        >
+                          {isCorrect ? "✓" : ""}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Explanation Field */}
               <div>

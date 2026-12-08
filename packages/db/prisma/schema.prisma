@@ -90,6 +90,11 @@ model Quiz {
 enum QuestionType {
   multiple_choice
   true_false
+  matching
+  essay
+  image_match
+  puzzle
+  memory
 }
 
 enum PointsMode {
