@@ -21,6 +21,8 @@ import {
   CartoonBolt,
   CartoonTrophy,
 } from "@/components/CartoonMascots";
+import { MatchingBoard } from "@/components/MatchingBoard";
+import { LivePuzzleBoard, LiveMemoryQuiz } from "@/components/games/LiveMiniGames";
 
 // 4 Kahoot-style Answer Buttons matching FigCraft Frame 95
 const OPTION_STYLES = [
@@ -78,6 +80,7 @@ export default function PlayPage({ params }: { params: Promise<{ pin: string }> 
 
   const [reviewFilter, setReviewFilter] = useState<"all" | "wrong">("all");
   const [kicked, setKicked] = useState(false);
+  const [essayInput, setEssayInput] = useState("");
 
   useEffect(() => {
     const socket = getSocket();
@@ -117,6 +120,7 @@ export default function PlayPage({ params }: { params: Promise<{ pin: string }> 
     });
 
     socket.on("question:show", (data) => {
+      setEssayInput("");
       setQuestion(data);
       setPhase("QUESTION_ACTIVE");
       sounds.countdown();
@@ -208,6 +212,71 @@ export default function PlayPage({ params }: { params: Promise<{ pin: string }> 
       (ack) => {
         if (!ack.ok) {
           console.warn("[Answer Ack Error]:", ack.error, ack.message);
+        }
+      }
+    );
+  };
+
+  const handleSubmitMatching = (mapping: number[]) => {
+    if (hasAnswered || phase !== "QUESTION_ACTIVE" || !question) return;
+
+    sounds.tap();
+    setSelectedOption(mapping[0] ?? 0);
+    const socket = getSocket();
+    socket.emit(
+      "player:answer",
+      {
+        pin,
+        questionIndex: question.questionIndex,
+        optionIndexes: mapping,
+      },
+      (ack) => {
+        if (!ack.ok) {
+          console.warn("[Matching Ack Error]:", ack.error, ack.message);
+        }
+      }
+    );
+  };
+
+  const handleSubmitEssay = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (hasAnswered || phase !== "QUESTION_ACTIVE" || !question || !essayInput.trim()) return;
+
+    sounds.tap();
+    setSelectedOption(0);
+    const socket = getSocket();
+    socket.emit(
+      "player:answer",
+      {
+        pin,
+        questionIndex: question.questionIndex,
+        optionIndexes: [0],
+        textAnswer: essayInput.trim(),
+      },
+      (ack) => {
+        if (!ack.ok) {
+          console.warn("[Essay Ack Error]:", ack.error, ack.message);
+        }
+      }
+    );
+  };
+
+  const handleSubmitMiniGameSolved = () => {
+    if (hasAnswered || phase !== "QUESTION_ACTIVE" || !question) return;
+
+    sounds.correct();
+    setSelectedOption(1);
+    const socket = getSocket();
+    socket.emit(
+      "player:answer",
+      {
+        pin,
+        questionIndex: question.questionIndex,
+        optionIndexes: [1],
+      },
+      (ack) => {
+        if (!ack.ok) {
+          console.warn("[MiniGame Ack Error]:", ack.error, ack.message);
         }
       }
     );
@@ -473,11 +542,37 @@ export default function PlayPage({ params }: { params: Promise<{ pin: string }> 
             className="bg-white border-2 border-siqap-orange-dark rounded-2xl p-5 sm:p-6 space-y-2 shadow-sm"
           >
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-siqap-muted block">
-              PILIHAN GANDA
+              {question.type === "matching"
+                ? "TARIK GARIS · MENJODOHKAN"
+                : question.type === "essay"
+                  ? "KUIS ESAI · ISIAN SINGKAT"
+                  : question.type === "image_match"
+                    ? "COCOKKAN SOAL & GAMBAR"
+                    : question.type === "puzzle"
+                      ? `PUZZLE GAMBAR · ${question.puzzleConfig?.gridSize ?? 3}×${question.puzzleConfig?.gridSize ?? 3}`
+                      : question.type === "memory"
+                        ? "MENGHAFAL GAMBAR · MEMORY"
+                        : question.type === "true_false"
+                          ? "BENAR / SALAH"
+                          : "PILIHAN GANDA"}
             </span>
-            <h1 className="text-xl sm:text-[25px] font-extrabold text-siqap-navy leading-snug">
-              {question?.text || "Pertanyaan sedang dimuat..."}
-            </h1>
+            {question.type !== "memory" && (
+              <>
+                <h1 className="text-xl sm:text-[25px] font-extrabold text-siqap-navy leading-snug">
+                  {question?.text || "Pertanyaan sedang dimuat..."}
+                </h1>
+                {question.imageUrl && question.type !== "puzzle" && (
+                  <div className="pt-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={question.imageUrl}
+                      alt="Gambar soal"
+                      className="max-h-56 w-auto mx-auto rounded-2xl border-2 border-siqap-border object-contain bg-siqap-cream shadow-sm"
+                    />
+                  </div>
+                )}
+              </>
+            )}
           </motion.div>
 
           {/* Waktu dan instruksi [106] */}
@@ -512,46 +607,127 @@ export default function PlayPage({ params }: { params: Promise<{ pin: string }> 
             <SiqapMascot size={58} className="shrink-0" />
           </div>
 
-          {/* Pilihan jawaban [113] - 4 TOMBOL DENGAN TEKS LENGKAP SESUAI FIGCRAFT */}
-          <div className="space-y-3 pt-1">
-            {options.map((optText, idx) => {
-              const optStyle = OPTION_STYLES[idx % OPTION_STYLES.length];
-              const isSelected = selectedOption === idx;
-
-              return (
-                <motion.button
-                  key={`${question.questionIndex}-opt-${idx}`}
-                  initial={{ opacity: 0, x: -16 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: idx * 0.06, type: "spring", stiffness: 300, damping: 24 }}
-                  whileHover={{ scale: 1.015 }}
-                  whileTap={{ scale: 0.96 }}
-                  onClick={() => handleSelectOption(idx)}
-                  className={`w-full min-h-[68px] sm:min-h-[72px] px-5 py-3 rounded-2xl border flex items-center space-x-4 transition-colors shadow-md touch-manipulation select-none text-left cursor-pointer ${
-                    optStyle.bgClass
-                  } ${
-                    isSelected
-                      ? "ring-4 ring-offset-2 ring-siqap-orange scale-[1.02] shadow-xl"
-                      : hasAnswered
-                      ? "opacity-75 hover:opacity-100"
-                      : ""
-                  }`}
-                >
-                  <span
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-[19px] shrink-0 ${optStyle.badgeClass}`}
+          {/* Pilihan jawaban [113] — Render sesuai tema soal */}
+          {question.type === "matching" && question.matchOptions ? (
+            <div className="pt-1">
+              <MatchingBoard
+                questionKey={question.questionIndex}
+                leftItems={options}
+                leftIcons={question.optionIcons}
+                rightItems={question.matchOptions}
+                disabled={hasAnswered}
+                onSubmit={handleSubmitMatching}
+              />
+            </div>
+          ) : question.type === "essay" ? (
+            <form onSubmit={handleSubmitEssay} className="space-y-3 pt-1">
+              <input
+                type="text"
+                value={essayInput}
+                onChange={(e) => setEssayInput(e.target.value)}
+                disabled={hasAnswered}
+                placeholder="Ketik jawaban singkatmu di sini..."
+                className="w-full h-14 px-4 rounded-2xl bg-white border-2 border-siqap-border focus:border-siqap-orange focus:outline-none text-base font-bold text-siqap-navy disabled:opacity-60"
+              />
+              <motion.button
+                type="submit"
+                disabled={hasAnswered || !essayInput.trim()}
+                whileTap={!hasAnswered ? { scale: 0.97 } : undefined}
+                className="w-full h-[52px] rounded-2xl bg-siqap-orange hover:bg-siqap-orange-hover disabled:bg-siqap-border disabled:text-siqap-muted text-siqap-navy font-black text-base shadow-md cursor-pointer disabled:cursor-not-allowed"
+              >
+                {hasAnswered ? "Jawaban Terkirim!" : "Kirim Jawaban Esai"}
+              </motion.button>
+            </form>
+          ) : question.type === "puzzle" ? (
+            <div className="pt-1">
+              <LivePuzzleBoard
+                questionKey={question.questionIndex}
+                gridSize={question.puzzleConfig?.gridSize ?? 3}
+                theme={question.puzzleConfig?.theme ?? "sd-park"}
+                imageUrl={question.imageUrl}
+                disabled={hasAnswered}
+                onSolved={handleSubmitMiniGameSolved}
+              />
+            </div>
+          ) : question.type === "memory" ? (
+            <div className="pt-1">
+              <LiveMemoryQuiz
+                questionText={question.text}
+                imageUrl={question.imageUrl}
+                options={options}
+                memorizeSec={Number(question.optionIcons?.[0]) || 8}
+                elapsedSec={Math.max((question.timeLimitSec || 30) - remainingSec, 0)}
+                selectedOption={selectedOption}
+                disabled={hasAnswered}
+                onSelectOption={handleSelectOption}
+              />
+            </div>
+          ) : question.type === "image_match" ? (
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              {options.map((optText, idx) => {
+                const isSelected = selectedOption === idx;
+                const icon = question.optionIcons?.[idx] || "⭐";
+                return (
+                  <motion.button
+                    key={`${question.questionIndex}-img-${idx}`}
+                    type="button"
+                    whileTap={!hasAnswered ? { scale: 0.95 } : undefined}
+                    onClick={() => handleSelectOption(idx)}
+                    className={`p-5 rounded-2xl border-2 bg-white flex flex-col items-center justify-center space-y-2 shadow-md cursor-pointer transition ${
+                      isSelected
+                        ? "border-siqap-orange ring-4 ring-siqap-orange/40 scale-[1.02]"
+                        : hasAnswered
+                          ? "opacity-75 border-siqap-border hover:opacity-100"
+                          : "border-siqap-border hover:border-siqap-orange"
+                    }`}
                   >
-                    {optStyle.badge}
-                  </span>
-                  <span className="text-lg sm:text-[21px] font-bold flex-1 leading-snug">
-                    {optText}
-                  </span>
-                  {isSelected && (
-                    <CheckCircle2 className="w-6 h-6 text-white shrink-0 drop-shadow" />
-                  )}
-                </motion.button>
-              );
-            })}
-          </div>
+                    <span className="text-5xl select-none">{icon}</span>
+                    <span className="text-sm font-black text-siqap-navy">{optText}</span>
+                  </motion.button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-3 pt-1">
+              {options.map((optText, idx) => {
+                const optStyle = OPTION_STYLES[idx % OPTION_STYLES.length];
+                const isSelected = selectedOption === idx;
+
+                return (
+                  <motion.button
+                    key={`${question.questionIndex}-opt-${idx}`}
+                    initial={{ opacity: 0, x: -16 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: idx * 0.06, type: "spring", stiffness: 300, damping: 24 }}
+                    whileHover={!hasAnswered ? { scale: 1.015 } : undefined}
+                    whileTap={!hasAnswered ? { scale: 0.96 } : undefined}
+                    onClick={() => handleSelectOption(idx)}
+                    className={`w-full min-h-[68px] sm:min-h-[72px] px-5 py-3 rounded-2xl border flex items-center space-x-4 transition-colors shadow-md touch-manipulation select-none text-left cursor-pointer ${
+                      optStyle.bgClass
+                    } ${
+                      isSelected
+                        ? "ring-4 ring-offset-2 ring-siqap-orange scale-[1.02] shadow-xl"
+                        : hasAnswered
+                        ? "opacity-75 hover:opacity-100"
+                        : ""
+                    }`}
+                  >
+                    <span
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-[19px] shrink-0 ${optStyle.badgeClass}`}
+                    >
+                      {optStyle.badge}
+                    </span>
+                    <span className="text-lg sm:text-[21px] font-bold flex-1 leading-snug">
+                      {optText}
+                    </span>
+                    {isSelected && (
+                      <CheckCircle2 className="w-6 h-6 text-white shrink-0 drop-shadow" />
+                    )}
+                  </motion.button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Progres waktu realtime [126] */}
           <div className="w-full h-2 bg-siqap-navy/10 rounded-full overflow-hidden mt-2">

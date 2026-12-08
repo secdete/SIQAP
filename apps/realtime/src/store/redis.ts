@@ -21,6 +21,10 @@ export class RedisSessionStore implements SessionStore {
     });
   }
 
+  isReady(): boolean {
+    return this.redis.status === "ready";
+  }
+
   async generateUniquePin(): Promise<string> {
     for (let i = 0; i < 1000; i++) {
       const pin = Math.floor(100000 + Math.random() * 900000).toString();
@@ -56,6 +60,9 @@ export class RedisSessionStore implements SessionStore {
         remainingMsWhenPaused: session.remainingMsWhenPaused.toString(),
         settings: JSON.stringify(session.settings),
         questions: JSON.stringify(session.questions),
+        ...(session.matchingRightOptions
+          ? { matchingRightOptions: JSON.stringify(session.matchingRightOptions) }
+          : {}),
       })
       .expire(sessionKey, REDIS_TTL_SEC)
       .sadd("pin:active", pin)
@@ -81,6 +88,9 @@ export class RedisSessionStore implements SessionStore {
       remainingMsWhenPaused: Number(data.remainingMsWhenPaused),
       settings: JSON.parse(data.settings),
       questions: JSON.parse(data.questions),
+      matchingRightOptions: data.matchingRightOptions
+        ? JSON.parse(data.matchingRightOptions)
+        : undefined,
     };
   }
 
@@ -98,6 +108,9 @@ export class RedisSessionStore implements SessionStore {
     if (patch.hostDisconnectedAt !== undefined) updateObj.hostDisconnectedAt = patch.hostDisconnectedAt.toString();
     if (patch.settings !== undefined) updateObj.settings = JSON.stringify(patch.settings);
     if (patch.questions !== undefined) updateObj.questions = JSON.stringify(patch.questions);
+    if (patch.matchingRightOptions !== undefined) {
+      updateObj.matchingRightOptions = JSON.stringify(patch.matchingRightOptions);
+    }
 
     if (Object.keys(updateObj).length > 0) {
       await this.redis.multi().hset(sessionKey, updateObj).expire(sessionKey, REDIS_TTL_SEC).exec();

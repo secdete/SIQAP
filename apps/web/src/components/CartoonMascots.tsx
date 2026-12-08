@@ -229,3 +229,106 @@ export function CartoonTrophy({
     </motion.div>
   );
 }
+
+/**
+ * Cute original SIQAP cartoon chicken mascot for the navbar brand mark.
+ */
+export function CartoonChicken({
+  size = 48,
+  className = "",
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <motion.div
+      animate={{ y: [0, -3, 0], rotate: [-2, 2, -2] }}
+      transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
+      whileHover={{ scale: 1.15, rotate: 8 }}
+      whileTap={{ scale: 0.92 }}
+      className={`inline-block select-none shrink-0 ${className}`}
+      aria-hidden="true"
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 80 80"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        {/* Red comb (jengger ayam) */}
+        <path
+          d="M32 22 C28 11, 37 9, 40 16 C43 8, 53 10, 50 20 C56 15, 60 22, 53 26 Z"
+          fill="#E04444"
+          stroke="#100820"
+          strokeWidth="3"
+          strokeLinejoin="round"
+        />
+
+        {/* Little feet */}
+        <path d="M33 65 L31 73 M31 73 L26 73 M31 73 L35 74" stroke="#F5B031" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d="M47 65 L49 73 M49 73 L45 74 M49 73 L54 73" stroke="#F5B031" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
+
+        {/* Chubby cream-white chicken body */}
+        <ellipse
+          cx="40"
+          cy="46"
+          rx="23"
+          ry="22"
+          fill="#FFF7F2"
+          stroke="#100820"
+          strokeWidth="3.5"
+        />
+
+        {/* Flapping left wing */}
+        <motion.path
+          d="M21 44 C11 45, 10 56, 20 57 C23 57, 25 53, 24 48 Z"
+          fill="#FFE4CC"
+          stroke="#100820"
+          strokeWidth="3"
+          strokeLinejoin="round"
+          style={{ originX: "22px", originY: "48px" }}
+          animate={{ rotate: [0, -16, 4, -12, 0] }}
+          transition={{ duration: 2.0, repeat: Infinity, repeatDelay: 1.5, ease: "easeInOut" }}
+        />
+
+        {/* Right wing */}
+        <path
+          d="M59 44 C69 45, 70 56, 60 57 C57 57, 55 53, 56 48 Z"
+          fill="#FFE4CC"
+          stroke="#100820"
+          strokeWidth="3"
+          strokeLinejoin="round"
+        />
+
+        {/* Rosy cheeks */}
+        <circle cx="27" cy="45" r="4" fill="#FFA566" fillOpacity="0.9" />
+        <circle cx="53" cy="45" r="4" fill="#FFA566" fillOpacity="0.9" />
+
+        {/* Blinking cute eyes */}
+        <motion.g
+          style={{ originX: "40px", originY: "39px" }}
+          animate={{ scaleY: [1, 1, 0.12, 1, 1] }}
+          transition={{ duration: 3.4, times: [0, 0.46, 0.5, 0.54, 1], repeat: Infinity }}
+        >
+          <circle cx="32" cy="39" r="3.8" fill="#1E1240" />
+          <circle cx="30.8" cy="37.6" r="1.4" fill="#FFFFFF" />
+          <circle cx="48" cy="39" r="3.8" fill="#1E1240" />
+          <circle cx="46.8" cy="37.6" r="1.4" fill="#FFFFFF" />
+        </motion.g>
+
+        {/* Red wattle (pial kecil) */}
+        <ellipse cx="40" cy="52" rx="3.2" ry="4" fill="#E04444" stroke="#100820" strokeWidth="2.2" />
+
+        {/* Cute golden beak (paruh) */}
+        <polygon
+          points="34,44 46,44 40,51"
+          fill="#F5B031"
+          stroke="#100820"
+          strokeWidth="2.8"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </motion.div>
+  );
+}

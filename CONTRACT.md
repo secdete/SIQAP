@@ -43,9 +43,17 @@ import { z } from "zod";
 
 export const Pin = z.string().regex(/^\d{6}$/);
 export const Nickname = z.string().trim().min(2).max(20);
-export const OptionIndex = z.number().int().min(0).max(3);
+export const OptionIndex = z.number().int().min(0).max(5);
 
-export const QuestionType = z.enum(["multiple_choice", "true_false"]);
+export const QuestionType = z.enum([
+  "multiple_choice",
+  "true_false",
+  "matching",
+  "essay",
+  "image_match",
+  "puzzle",
+  "memory",
+]);
 export const PointsMode = z.enum(["standard", "double", "none"]);
 
 export const GamePhase = z.enum([
@@ -64,7 +72,8 @@ export const QuestionInput = z.object({
   type: QuestionType,
   text: z.string().min(1).max(2000),
   imageUrl: z.string().url().optional(),
-  options: z.array(z.object({ text: z.string().min(1).max(500) })).min(2).max(4),
+  // matchText: kolom kanan tipe matching; icon: base64 data-URL (image_match/memory) atau emoji/tema
+  options: z.array(z.object({ text: z.string().min(1).max(500), matchText: z.string().min(1).max(500).optional(), icon: z.string().max(120000).optional() })).min(1).max(6),
   correctIndexes: z.array(OptionIndex).min(1),   // MVP: UI hanya mengizinkan satu jawaban benar
   timeLimitSec: z.number().int().min(5).max(120).default(15),
   pointsMode: PointsMode.default("standard"),
@@ -137,7 +146,8 @@ export const PlayerRejoin = z.object({ pin: Pin, rejoinToken: z.string() });
 export const PlayerAnswer = z.object({
   pin: Pin,
   questionIndex: z.number().int().min(0),
-  optionIndexes: z.array(OptionIndex).min(1).max(4),
+  optionIndexes: z.array(OptionIndex).min(1).max(6), // s.d. 6 pasangan untuk tipe matching
+  textAnswer: z.string().max(500).optional(),         // khusus tipe essay
 });
 
 export interface ClientToServerEvents {
@@ -186,7 +196,15 @@ export const QuestionShow = z.object({
   type: QuestionType,
   text: z.string(),
   imageUrl: z.string().url().optional(),
-  options: z.array(z.string()),
+  options: z.array(z.string()),                 // kosong untuk essay (kunci kata kunci dirahasiakan) dan puzzle
+  optionIcons: z.array(z.string()).optional(),  // icon/emoji untuk image_match, memory, matching berikon
+  matchOptions: z.array(z.string()).optional(), // kolom kanan (diacak) khusus tipe matching
+  puzzleConfig: z
+    .object({
+      gridSize: z.union([z.literal(3), z.literal(4)]),
+      theme: z.string(),
+    })
+    .optional(),
   timeLimitSec: z.number().int(),
   startedAt: z.number(),            // ms epoch server
   endsAt: z.number(),               // ms epoch server
@@ -351,7 +369,12 @@ export function streakBonus(streak: number): number {
 Aturan:
 - Jawaban salah atau tidak menjawab: 0 poin dan `streak` kembali ke 0.
 - Jawaban benar langsung di detik 0 mendapat poin penuh; di detik terakhir mendapat sekitar 50%.
-- Jawaban dianggap benar jika himpunan `optionIndexes` sama persis dengan `correctIndexes`.
+- `multiple_choice` / `true_false`: jawaban dianggap benar jika himpunan `optionIndexes` sama persis dengan `correctIndexes`.
+- Penilaian tipe lain (fungsi `evaluateAnswer` di server):
+  - `matching`: `optionIndexes[i]` = posisi kolom kanan yang dipilih untuk baris `i`; `correctIndexes` sudah berupa pemetaan hasil acakan per sesi. Semua pasangan cocok → benar (streak naik, bonus berlaku); sebagian cocok → poin sebagian `round(calcPoints(benar) × cocok/total)`, tanpa bonus, dan `streak` kembali ke 0.
+  - `essay`: `textAnswer` dinilai kata kunci — di-trim, huruf kecil, spasi dirapatkan; benar jika sama dengan atau mengandung salah satu `options[].text`. Kunci kata kunci tidak pernah dikirim ke client sebelum reveal.
+  - `puzzle`: benar jika client melaporkan selesai (`optionIndexes: [1]`) sebelum waktu habis.
+  - `memory`: benar jika `optionIndexes` sama persis dengan himpunan indeks yang benar.
 - Jawaban yang tiba setelah `endsAt` ditolak dengan `TIME_UP`.
 - **Keputusan implementasi:** PRD menyebut "+100 per jawaban benar beruntun, maksimal +500". Di sini jawaban benar pertama tidak mendapat bonus, bonus mulai dari streak ke-2. Kalau mau bonus mulai dari streak 1, ubah `streak - 1` menjadi `streak`, dan ubah juga catatan ini.
 - Ranking: skor terbesar dulu; skor sama dipecah oleh total waktu respons yang lebih kecil, lalu waktu join yang lebih awal.

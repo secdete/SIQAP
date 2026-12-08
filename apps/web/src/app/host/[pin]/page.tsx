@@ -679,9 +679,25 @@ export default function HostLivePage({ params }: { params: Promise<{ pin: string
           transition={{ type: "spring", stiffness: 260, damping: 22 }}
           className="bg-siqap-cream border-4 border-siqap-orange-dark rounded-3xl p-8 mb-6 shadow-2xl flex items-center justify-between min-h-36"
         >
-          <h2 className="text-2xl sm:text-4xl font-black text-siqap-navy leading-snug max-w-4xl">
-            {question?.text}
-          </h2>
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5 max-w-4xl">
+            <h2 className="text-2xl sm:text-4xl font-black text-siqap-navy leading-snug">
+              {question?.type === "memory" &&
+              (question.timeLimitSec || 30) - Math.ceil(remainingMs / 1000) <
+                (Number(question.optionIcons?.[0]) || 8)
+                ? "Hafalkan gambar di bawah ini baik-baik!"
+                : question?.text}
+            </h2>
+            {question?.imageUrl &&
+              question.type !== "puzzle" &&
+              question.type !== "memory" && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={question.imageUrl}
+                  alt="Gambar soal"
+                  className="max-h-36 w-auto rounded-2xl border-2 border-siqap-border object-contain bg-white shadow-sm shrink-0"
+                />
+              )}
+          </div>
 
           {/* Countdown timer circle / Answered Counter */}
           {!isReveal ? (
@@ -726,65 +742,203 @@ export default function HostLivePage({ params }: { params: Promise<{ pin: string
           )}
         </motion.div>
 
-        {/* 4 Answer Choice Buttons Grid (Kahoot-Style Multiple Choice) */}
-        <div className="grid grid-cols-2 gap-4 flex-1">
-          {question?.options.map((optionText, idx) => {
-            const isCorrect = correctIndexes.includes(idx);
-            const votes = distribution[idx] || 0;
-            const votePercent = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0;
-            const theme = OPTION_THEMES[idx % OPTION_THEMES.length];
-
-            return (
-              <motion.div
-                key={`${question?.questionIndex ?? 0}-opt-${idx}`}
-                initial={{ opacity: 0, y: 16, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ delay: idx * 0.06, type: "spring", stiffness: 280, damping: 24 }}
-                className={`relative rounded-2xl p-6 border-3 flex flex-col justify-between overflow-hidden shadow-xl transition ${
-                  isReveal
-                    ? isCorrect
-                      ? "bg-quiz-green border-white shadow-quiz-green/40 text-siqap-navy"
-                      : `${theme.dimBg} text-white/50`
-                    : `${theme.bg} ${theme.textColor}`
-                }`}
+        {/* 4 Answer Choice Buttons Grid OR Special Theme Projection */}
+        {question?.type === "memory" &&
+        (question.timeLimitSec || 30) - Math.ceil(remainingMs / 1000) <
+          (Number(question.optionIcons?.[0]) || 8) ? (
+          <div className="flex-1 rounded-3xl border-4 border-siqap-orange bg-siqap-navy-dark p-6 flex flex-col items-center justify-center text-center space-y-4 shadow-2xl">
+            <span className="px-4 py-1.5 rounded-full bg-siqap-orange text-siqap-navy text-xs font-black uppercase tracking-widest">
+              WAKTU MENGHAFAL ·{" "}
+              {Math.max(
+                (Number(question.optionIcons?.[0]) || 8) -
+                  ((question.timeLimitSec || 30) - Math.ceil(remainingMs / 1000)),
+                0
+              )}{" "}
+              DETIK
+            </span>
+            {question.imageUrl ? (
+              <div className="rounded-2xl overflow-hidden border-4 border-white/20 bg-white max-w-2xl shadow-xl">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={question.imageUrl}
+                  alt="Gambar hafalan"
+                  className="max-h-[340px] w-auto object-contain"
+                />
+              </div>
+            ) : (
+              <p className="text-lg font-bold text-siqap-peach">
+                Perhatikan gambar di perangkat peserta!
+              </p>
+            )}
+          </div>
+        ) : question?.type === "essay" || question?.type === "puzzle" ? (
+          <div className="flex-1 rounded-3xl border-2 border-siqap-orange/40 bg-siqap-navy-dark p-8 flex flex-col items-center justify-center text-center space-y-4 shadow-xl">
+            <span className="px-4 py-1.5 rounded-full bg-siqap-orange text-siqap-navy text-xs font-black uppercase tracking-widest">
+              {question.type === "essay"
+                ? "KUIS ESAI · ISIAN SINGKAT"
+                : question.type === "puzzle"
+                  ? `PUZZLE GAMBAR · ${question.puzzleConfig?.gridSize ?? 3}×${question.puzzleConfig?.gridSize ?? 3}`
+                  : "MENGHAFAL GAMBAR · MEMORY"}
+            </span>
+            {question.type === "puzzle" && question.imageUrl && (
+              <div className="w-44 h-44 rounded-2xl overflow-hidden border-4 border-siqap-orange shadow-lg bg-siqap-navy">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={question.imageUrl}
+                  alt="Target gambar puzzle"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+            <p className="text-xl sm:text-2xl font-black text-white max-w-xl">
+              {question.type === "essay"
+                ? "Siswa sedang mengetik jawaban esai di perangkat masing-masing..."
+                : question.type === "puzzle"
+                  ? "Siswa sedang berlomba menyusun potongan gambar secepat mungkin!"
+                  : "Siswa sedang mencocokkan pasangan kartu gambar!"}
+            </p>
+            <p className="text-sm text-siqap-peach font-semibold">
+              Pantau siapa tercepat dan progres siswa secara realtime di tabel Monitoring di bawah.
+            </p>
+          </div>
+        ) : question?.type === "image_match" ? (
+          <div className="grid grid-cols-2 gap-4 flex-1">
+            {question.options.map((optionText, idx) => (
+              <div
+                key={`host-img-${idx}`}
+                className="rounded-2xl p-6 bg-siqap-cream border-2 border-siqap-orange/50 flex flex-col items-center justify-center space-y-2 shadow-xl text-siqap-navy"
               >
-                <div className="flex items-center z-10">
-                  <span className="font-black text-base uppercase mr-3 bg-siqap-navy/15 px-2.5 py-1 rounded-lg">
-                    {theme.badge}
-                  </span>
-                  <span className="text-xl sm:text-2xl font-black leading-tight">{optionText}</span>
-                </div>
-
-                {isReveal && (
-                  <div className="mt-4 flex items-center justify-between z-10">
-                    <div className="flex items-center space-x-1.5 text-sm font-bold">
-                      {isCorrect ? (
-                        <>
-                          <CheckCircle2 className="w-5 h-5 text-white" />
-                          <span>Jawaban Benar</span>
-                        </>
+                <span className="text-6xl select-none">
+                  {question.optionIcons?.[idx] || "⭐"}
+                </span>
+                <span className="text-xl font-black">{optionText}</span>
+              </div>
+            ))}
+          </div>
+        ) : question?.type === "matching" && question.matchOptions ? (
+          <div className="grid grid-cols-2 gap-6 flex-1">
+            <div className="space-y-3">
+              <div className="text-xs font-black uppercase tracking-widest text-siqap-orange">
+                Kolom Kiri (Soal)
+              </div>
+              {question.options.map((leftText, idx) => {
+                const theme = OPTION_THEMES[idx % OPTION_THEMES.length];
+                return (
+                  <motion.div
+                    key={`host-match-l-${idx}`}
+                    initial={{ opacity: 0, x: -16 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: idx * 0.06 }}
+                    className={`rounded-2xl p-5 border-3 flex items-center space-x-3 shadow-xl ${theme.bg} ${theme.textColor}`}
+                  >
+                    <span className="font-black text-base bg-siqap-navy/15 px-3 py-1 rounded-lg shrink-0">
+                      {idx + 1}
+                    </span>
+                    {question.optionIcons?.[idx] ? (
+                      question.optionIcons[idx].startsWith("data:") ||
+                      question.optionIcons[idx].startsWith("http") ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={question.optionIcons[idx]}
+                          alt={leftText}
+                          className="w-16 h-16 rounded-xl border border-siqap-border object-contain bg-white shrink-0"
+                        />
                       ) : (
-                        <>
-                          <XCircle className="w-5 h-5 text-white/60" />
-                          <span>Salah</span>
-                        </>
-                      )}
-                    </div>
-                    <div className="text-lg font-black">{votes} suara ({votePercent}%)</div>
-                  </div>
-                )}
+                        <span className="text-3xl shrink-0">{question.optionIcons[idx]}</span>
+                      )
+                    ) : null}
+                    {(!question.optionIcons?.[idx] || !/^Gambar #\d+$/.test(leftText.trim())) && (
+                      <span className="text-lg sm:text-xl font-black leading-tight">
+                        {leftText}
+                      </span>
+                    )}
+                  </motion.div>
+                );
+              })}
+            </div>
 
-                {/* Vote fill bar on reveal */}
-                {isReveal && (
-                  <div
-                    className="absolute inset-y-0 left-0 bg-white/20 transition-all duration-700 pointer-events-none"
-                    style={{ width: `${votePercent}%` }}
-                  />
-                )}
-              </motion.div>
-            );
-          })}
-        </div>
+            <div className="space-y-3">
+              <div className="text-xs font-black uppercase tracking-widest text-siqap-peach">
+                Kolom Kanan (Pasangan Diacak)
+              </div>
+              {question.matchOptions.map((rightText, idx) => (
+                <motion.div
+                  key={`host-match-r-${idx}`}
+                  initial={{ opacity: 0, x: 16 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: idx * 0.06 }}
+                  className="rounded-2xl p-5 border-2 border-siqap-orange/40 bg-siqap-cream text-siqap-navy flex items-center space-x-3 shadow-xl"
+                >
+                  <span className="font-black text-base bg-siqap-navy text-white px-3 py-1 rounded-lg">
+                    {OPTION_THEMES[idx % OPTION_THEMES.length].badge}
+                  </span>
+                  <span className="text-lg sm:text-xl font-black leading-tight">
+                    {rightText}
+                  </span>
+                </motion.div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-4 flex-1">
+            {question?.options.map((optionText, idx) => {
+              const isCorrect = correctIndexes.includes(idx);
+              const votes = distribution[idx] || 0;
+              const votePercent = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0;
+              const theme = OPTION_THEMES[idx % OPTION_THEMES.length];
+
+              return (
+                <motion.div
+                  key={`${question?.questionIndex ?? 0}-opt-${idx}`}
+                  initial={{ opacity: 0, y: 16, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{ delay: idx * 0.06, type: "spring", stiffness: 280, damping: 24 }}
+                  className={`relative rounded-2xl p-6 border-3 flex flex-col justify-between overflow-hidden shadow-xl transition ${
+                    isReveal
+                      ? isCorrect
+                        ? "bg-quiz-green border-white shadow-quiz-green/40 text-siqap-navy"
+                        : `${theme.dimBg} text-white/50`
+                      : `${theme.bg} ${theme.textColor}`
+                  }`}
+                >
+                  <div className="flex items-center z-10">
+                    <span className="font-black text-base uppercase mr-3 bg-siqap-navy/15 px-2.5 py-1 rounded-lg">
+                      {theme.badge}
+                    </span>
+                    <span className="text-xl sm:text-2xl font-black leading-tight">{optionText}</span>
+                  </div>
+
+                  {isReveal && (
+                    <div className="mt-4 flex items-center justify-between z-10">
+                      <div className="flex items-center space-x-1.5 text-sm font-bold">
+                        {isCorrect ? (
+                          <>
+                            <CheckCircle2 className="w-5 h-5 text-white" />
+                            <span>Jawaban Benar</span>
+                          </>
+                        ) : (
+                          <>
+                            <XCircle className="w-5 h-5 text-white/60" />
+                            <span>Salah</span>
+                          </>
+                        )}
+                      </div>
+                      <div className="text-lg font-black">{votes} suara ({votePercent}%)</div>
+                    </div>
+                  )}
+
+                  {/* Vote fill bar on reveal */}
+                  {isReveal && (
+                    <div
+                      className="absolute inset-y-0 left-0 bg-white/20 transition-all duration-700 pointer-events-none"
+                      style={{ width: `${votePercent}%` }}
+                    />
+                  )}
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Live Student Monitoring Dashboard */}
         <HostMonitoringPanel monitor={monitor} isReveal={isReveal} />

@@ -42,15 +42,142 @@ export type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>;
  * `string[]` left behind by older saves. The game engine always reads `.text`,
  * so normalise everything to the contract shape before it enters a session.
  */
-function toOptionObjects(options: unknown): { text: string }[] {
+function toOptionObjects(options: unknown): { text: string; matchText?: string; icon?: string }[] {
   if (!Array.isArray(options)) return [];
   return options.map((option) => {
     if (typeof option === "string") return { text: option };
     if (option && typeof option === "object" && "text" in option) {
-      return { text: String((option as { text: unknown }).text) };
+      const obj = option as { text: unknown; matchText?: unknown; icon?: unknown };
+      return {
+        text: String(obj.text),
+        ...(obj.matchText !== undefined && obj.matchText !== null
+          ? { matchText: String(obj.matchText) }
+          : {}),
+        ...(obj.icon !== undefined && obj.icon !== null
+          ? { icon: String(obj.icon) }
+          : {}),
+      };
     }
     return { text: String(option) };
   });
+}
+
+function normalizeEssay(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/**
+ * Builds the public `question:show` payload without ever leaking answer keys.
+ */
+function buildPublicQuestionShow(
+  session: StoredSession,
+  currentQuestion: QuestionInput,
+  startedAt: number,
+  endsAt: number
+): QuestionShow {
+  const isEssay = currentQuestion.type === "essay";
+  const isPuzzle = currentQuestion.type === "puzzle";
+  const gridRaw = Number(currentQuestion.options[0]?.text);
+  const gridSize: 3 | 4 = gridRaw === 4 ? 4 : 3;
+
+  return {
+    questionIndex: session.questionIndex,
+    total: session.questions.length,
+    type: currentQuestion.type,
+    text: currentQuestion.text,
+    imageUrl: currentQuestion.imageUrl,
+    // Essay options hold accepted keywords — never send them before reveal/end!
+    options: isEssay || isPuzzle ? [] : currentQuestion.options.map((o) => o.text),
+    optionIcons:
+      currentQuestion.type === "image_match"
+        ? currentQuestion.options.map((o) => o.icon || "⭐")
+        : currentQuestion.type === "memory"
+          ? [currentQuestion.options[0]?.icon || "8"]
+          : currentQuestion.type === "matching" &&
+              currentQuestion.options.some((o) => Boolean(o.icon))
+            ? currentQuestion.options.map((o) => o.icon || "")
+            : undefined,
+    matchOptions: session.matchingRightOptions?.[session.questionIndex],
+    puzzleConfig: isPuzzle
+      ? {
+          gridSize,
+          theme: currentQuestion.options[0]?.icon || (gridSize === 4 ? "smp-space" : "sd-park"),
+        }
+      : undefined,
+    timeLimitSec: currentQuestion.timeLimitSec || QUESTION_TIME_DEFAULT_SEC,
+    startedAt,
+    endsAt,
+    pointsMode: currentQuestion.pointsMode,
+  };
+}
+
+/**
+ * Evaluates a player's answer against a question across all 6 quiz themes.
+ */
+function evaluateAnswer(
+  question: QuestionInput,
+  optionIndexes: number[],
+  textAnswer?: string
+): { isCorrect: boolean; matchRatio: number } {
+  if (question.type === "essay") {
+    const cleaned = normalizeEssay(textAnswer || "");
+    if (!cleaned) return { isCorrect: false, matchRatio: 0 };
+    const matched = question.options.some((opt) => {
+      const kw = normalizeEssay(opt.text);
+      return kw.length > 0 && (cleaned === kw || cleaned.includes(kw));
+    });
+    return { isCorrect: matched, matchRatio: matched ? 1 : 0 };
+  }
+
+  if (question.type === "puzzle") {
+    const solved = optionIndexes[0] === 1;
+    return { isCorrect: solved, matchRatio: solved ? 1 : 0 };
+  }
+
+  if (question.type === "matching") {
+    const total = question.correctIndexes.length;
+    if (total === 0 || optionIndexes.length !== total) {
+      return { isCorrect: false, matchRatio: 0 };
+    }
+    let matched = 0;
+    for (let i = 0; i < total; i++) {
+      if (optionIndexes[i] === question.correctIndexes[i]) matched++;
+    }
+    return { isCorrect: matched === total, matchRatio: matched / total };
+  }
+
+  const correctSet = new Set(question.correctIndexes);
+  const playerSet = new Set(optionIndexes);
+  const isCorrect =
+    playerSet.size === correctSet.size &&
+    [...playerSet].every((val) => correctSet.has(val));
+  return { isCorrect, matchRatio: isCorrect ? 1 : 0 };
+}
+
+/**
+ * Shuffles the right-column texts of a `matching` question and returns both
+ * the shuffled array to display and `correctIndexes[leftIdx] = rightIdx`.
+ */
+function prepareMatchingShuffle(
+  options: { text: string; matchText?: string }[]
+): { rightOptions: string[]; correctIndexes: number[] } {
+  const n = options.length;
+  const order = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  // Avoid identical 1-to-1 straight-across order when n >= 2
+  if (n >= 2 && order.every((origIdx, pos) => origIdx === pos)) {
+    [order[0], order[1]] = [order[1], order[0]];
+  }
+
+  const rightOptions = order.map((origIdx) => options[origIdx].matchText || options[origIdx].text);
+  const correctIndexes = new Array<number>(n).fill(0);
+  order.forEach((origIdx, rightPos) => {
+    correctIndexes[origIdx] = rightPos;
+  });
+  return { rightOptions, correctIndexes };
 }
 
 /**
@@ -178,6 +305,15 @@ export class GameManager {
       questions = [...questions].sort(() => Math.random() - 0.5);
     }
 
+    // Prepare shuffled right-column targets for any `matching` questions
+    const matchingRightOptions: Record<number, string[]> = {};
+    questions = questions.map((q, idx) => {
+      if (q.type !== "matching") return q;
+      const { rightOptions, correctIndexes } = prepareMatchingShuffle(q.options);
+      matchingRightOptions[idx] = rightOptions;
+      return { ...q, correctIndexes };
+    });
+
     const pin = await this.store.generateUniquePin();
     const hostToken = `ht_${Math.random().toString(36).substring(2, 15)}_${Date.now()}`;
 
@@ -193,6 +329,7 @@ export class GameManager {
       remainingMsWhenPaused: 0,
       settings: defaultSettings,
       questions,
+      matchingRightOptions,
     };
 
     await this.store.createSession(session);
@@ -251,18 +388,7 @@ export class GameManager {
     if (currentQuestion) {
       events.push({
         event: "question:show",
-        payload: {
-          questionIndex: session.questionIndex,
-          total: session.questions.length,
-          type: currentQuestion.type,
-          text: currentQuestion.text,
-          imageUrl: currentQuestion.imageUrl,
-          options: currentQuestion.options.map((o) => o.text),
-          timeLimitSec: currentQuestion.timeLimitSec || QUESTION_TIME_DEFAULT_SEC,
-          startedAt: session.startedAt,
-          endsAt: session.endsAt,
-          pointsMode: currentQuestion.pointsMode,
-        },
+        payload: buildPublicQuestionShow(session, currentQuestion, session.startedAt, session.endsAt),
       });
     }
 
@@ -375,15 +501,10 @@ export class GameManager {
       currentAnswers.map((a) => [a.playerId, a])
     );
 
-    const isAnswerCorrect = (qIdx: number, optionIndexes: number[]): boolean => {
+    const isAnswerCorrect = (qIdx: number, optionIndexes: number[], textAnswer?: string): boolean => {
       const q = session.questions[qIdx];
       if (!q) return false;
-      const correctSet = new Set(q.correctIndexes);
-      const playerSet = new Set(optionIndexes);
-      return (
-        playerSet.size === correctSet.size &&
-        [...playerSet].every((val) => correctSet.has(val))
-      );
+      return evaluateAnswer(q, optionIndexes, textAnswer).isCorrect;
     };
 
     const monitorPlayers: HostMonitorPlayer[] = sorted.map((player, idx) => {
@@ -398,7 +519,7 @@ export class GameManager {
         responseSumMs += ans.responseMs;
 
         const canRevealQ = qIdx < session.questionIndex || (qIdx === session.questionIndex && isCurrentRevealed);
-        if (canRevealQ && isAnswerCorrect(qIdx, ans.optionIndexes)) {
+        if (canRevealQ && isAnswerCorrect(qIdx, ans.optionIndexes, ans.textAnswer)) {
           correctCount++;
         }
       }
@@ -406,7 +527,7 @@ export class GameManager {
       const currentAns = currentAnswerByPlayer.get(player.playerId);
       const currentIsCorrect =
         currentAns && isCurrentRevealed
-          ? isAnswerCorrect(session.questionIndex, currentAns.optionIndexes)
+          ? isAnswerCorrect(session.questionIndex, currentAns.optionIndexes, currentAns.textAnswer)
           : null;
 
       return {
@@ -429,7 +550,7 @@ export class GameManager {
     if (currentAnswers.length > 0) {
       const ordered = [...currentAnswers].sort((a, b) => a.responseMs - b.responseMs);
       const preferred = isCurrentRevealed
-        ? ordered.find((a) => isAnswerCorrect(session.questionIndex, a.optionIndexes)) ?? ordered[0]
+        ? ordered.find((a) => isAnswerCorrect(session.questionIndex, a.optionIndexes, a.textAnswer)) ?? ordered[0]
         : ordered[0];
       const matchedPlayer = players.find((p) => p.playerId === preferred.playerId);
       if (matchedPlayer) {
@@ -438,7 +559,7 @@ export class GameManager {
           nickname: matchedPlayer.nickname,
           responseMs: preferred.responseMs,
           isCorrect: isCurrentRevealed
-            ? isAnswerCorrect(session.questionIndex, preferred.optionIndexes)
+            ? isAnswerCorrect(session.questionIndex, preferred.optionIndexes, preferred.textAnswer)
             : null,
         };
       }
@@ -505,26 +626,50 @@ export class GameManager {
 
     for (let qIdx = 0; qIdx < session.questions.length; qIdx++) {
       const question = session.questions[qIdx];
-      const playerChoices =
-        allAnswers[qIdx]?.find((a) => a.playerId === player.playerId)?.optionIndexes ?? [];
+      const ans = allAnswers[qIdx]?.find((a) => a.playerId === player.playerId);
+      const playerChoices = ans?.optionIndexes ?? [];
 
-      const correctSet = new Set(question.correctIndexes);
-      const playerSet = new Set(playerChoices);
-      const isCorrect =
-        playerSet.size === correctSet.size &&
-        [...playerSet].every((val) => correctSet.has(val));
+      const { isCorrect } = evaluateAnswer(question, playerChoices, ans?.textAnswer);
+
+      const rightPool = session.matchingRightOptions?.[qIdx];
+      let yourAnswerTexts: string[];
+      let correctAnswerTexts: string[];
+
+      if (question.type === "essay") {
+        yourAnswerTexts = ans?.textAnswer ? [ans.textAnswer] : [];
+        correctAnswerTexts = question.options.map((o) => o.text);
+      } else if (question.type === "puzzle" || question.type === "memory") {
+        yourAnswerTexts = isCorrect
+          ? [question.type === "puzzle" ? "Puzzle selesai" : "Semua gambar tercocokkan"]
+          : ["Belum selesai sebelum waktu habis"];
+        correctAnswerTexts = [
+          question.type === "puzzle" ? "Menyusun puzzle utuh" : "Mencocokkan semua gambar",
+        ];
+      } else if (question.type === "matching" && rightPool) {
+        yourAnswerTexts = playerChoices.map(
+          (rightIdx, leftIdx) =>
+            `${question.options[leftIdx]?.text ?? `Item ${leftIdx + 1}`} → ${rightPool[rightIdx] ?? "?"}`
+        );
+        correctAnswerTexts = question.correctIndexes.map(
+          (rightIdx, leftIdx) =>
+            `${question.options[leftIdx]?.text ?? `Item ${leftIdx + 1}`} → ${rightPool[rightIdx] ?? "?"}`
+        );
+      } else {
+        yourAnswerTexts = playerChoices
+          .map((idx) => question.options[idx]?.text)
+          .filter((t): t is string => Boolean(t));
+        correctAnswerTexts = question.correctIndexes
+          .map((idx) => question.options[idx]?.text)
+          .filter((t): t is string => Boolean(t));
+      }
 
       const item = {
         questionIndex: qIdx,
         questionText: question.text,
         yourAnswer: playerChoices,
-        yourAnswerTexts: playerChoices
-          .map((idx) => question.options[idx]?.text)
-          .filter((t): t is string => Boolean(t)),
+        yourAnswerTexts,
         correctIndexes: question.correctIndexes,
-        correctAnswerTexts: question.correctIndexes
-          .map((idx) => question.options[idx]?.text)
-          .filter((t): t is string => Boolean(t)),
+        correctAnswerTexts,
         explanation: question.explanation,
       };
 
@@ -809,7 +954,8 @@ export class GameManager {
     pin: string,
     playerId: string,
     questionIndex: number,
-    optionIndexes: number[]
+    optionIndexes: number[],
+    textAnswer?: string
   ): Promise<{ ok: boolean; error?: string }> {
     const session = await this.store.getSession(pin);
     if (!session) return { ok: false, error: "PIN_NOT_FOUND" };
@@ -826,6 +972,7 @@ export class GameManager {
     const storedAnswer: StoredAnswer = {
       playerId,
       optionIndexes,
+      ...(textAnswer !== undefined ? { textAnswer } : {}),
       receivedAt: now,
       responseMs,
     };
@@ -912,18 +1059,10 @@ export class GameManager {
     });
 
     // Emit question:show WITHOUT correctIndexes and explanation
-    this.io.to(`game:${pin}`).emit("question:show", {
-      questionIndex: session.questionIndex,
-      total: session.questions.length,
-      type: currentQuestion.type,
-      text: currentQuestion.text,
-      imageUrl: currentQuestion.imageUrl,
-      options: currentQuestion.options.map((o) => o.text),
-      timeLimitSec,
-      startedAt: now,
-      endsAt,
-      pointsMode: currentQuestion.pointsMode,
-    });
+    this.io.to(`game:${pin}`).emit(
+      "question:show",
+      buildPublicQuestionShow(session, currentQuestion, now, endsAt)
+    );
 
     // Emit initial tick immediately so clients display full duration right away
     this.io.to(`game:${pin}`).emit("question:tick", {
@@ -991,7 +1130,6 @@ export class GameManager {
       const answers = await this.store.getAnswers(pin, session.questionIndex);
       const answerMap = new Map<string, StoredAnswer>(answers.map((a) => [a.playerId, a]));
       const players = await this.store.getPlayers(pin);
-      const correctSet = new Set(currentQuestion.correctIndexes);
 
       for (const player of players) {
         const ans = answerMap.get(player.playerId);
@@ -1001,12 +1139,13 @@ export class GameManager {
 
         if (ans) {
           responseMs = ans.responseMs;
-          const playerSet = new Set(ans.optionIndexes);
-          const isCorrect =
-            playerSet.size === correctSet.size &&
-            [...playerSet].every((val) => correctSet.has(val));
+          const { isCorrect, matchRatio } = evaluateAnswer(
+            currentQuestion,
+            ans.optionIndexes,
+            ans.textAnswer
+          );
 
-          if (isCorrect) {
+          if (matchRatio > 0) {
             const basePoints = calcPoints({
               isCorrect: true,
               responseMs,
@@ -1014,9 +1153,14 @@ export class GameManager {
               maxPoints: MAX_POINTS_DEFAULT,
               pointsMode: currentQuestion.pointsMode,
             });
-            newStreak = player.streak + 1;
-            const bonus = session.settings.streakBonus ? streakBonus(newStreak) : 0;
-            pointsAwarded = basePoints + bonus;
+            if (isCorrect) {
+              newStreak = player.streak + 1;
+              const bonus = session.settings.streakBonus ? streakBonus(newStreak) : 0;
+              pointsAwarded = basePoints + bonus;
+            } else {
+              // Partial credit for matching questions where some pairs were right
+              pointsAwarded = Math.round(basePoints * matchRatio);
+            }
           }
         }
 
@@ -1174,10 +1318,11 @@ export class GameManager {
           const ans = allAnswers[qIdx]?.find((a) => a.playerId === p.playerId);
           if (ans) {
             const question = session.questions[qIdx];
-            const correctSet = new Set(question.correctIndexes);
-            const isCorrect =
-              ans.optionIndexes.length === question.correctIndexes.length &&
-              ans.optionIndexes.every((val) => correctSet.has(val));
+            const { isCorrect, matchRatio } = evaluateAnswer(
+              question,
+              ans.optionIndexes,
+              ans.textAnswer
+            );
 
             await prisma.answer.create({
               data: {
@@ -1187,12 +1332,12 @@ export class GameManager {
                 optionIndexes: ans.optionIndexes,
                 isCorrect,
                 responseTimeMs: ans.responseMs,
-                pointsAwarded: isCorrect ? calcPoints({
+                pointsAwarded: matchRatio > 0 ? Math.round(calcPoints({
                   isCorrect: true,
                   responseMs: ans.responseMs,
                   timeLimitMs: question.timeLimitSec * 1000,
                   pointsMode: question.pointsMode,
-                }) : 0,
+                }) * matchRatio) : 0,
               },
             });
           }

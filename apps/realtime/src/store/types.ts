@@ -19,6 +19,7 @@ export interface StoredPlayer {
 export interface StoredAnswer {
   playerId: string;
   optionIndexes: number[];
+  textAnswer?: string;
   receivedAt: number;
   responseMs: number;
 }
@@ -37,6 +38,8 @@ export interface StoredSession {
   remainingMsWhenPaused: number;
   settings: GameSettings;
   questions: QuestionInput[];
+  /** Shuffled right-hand texts for `matching` questions keyed by questionIndex. */
+  matchingRightOptions?: Record<number, string[]>;
 }
 
 export interface SessionStore {
