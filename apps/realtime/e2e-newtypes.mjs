@@ -1,5 +1,7 @@
 // Uji tipe soal baru di production: matching 5 pasangan (uji max 6),
-// esai kata kunci, MC kontrol. 2 pemain: A benar semua, B matching parsial.
+// esai kata kunci, MC kontrol, + anti-cheat floor puzzle.
+// 2 pemain: A benar semua kecuali puzzle klaim instan (harus difloor jadi
+// salah); B matching parsial + puzzle klaim setelah lewat floor (harus benar).
 // Pakai: node e2e-newtypes.mjs <quizId>
 import { io } from "socket.io-client";
 
@@ -88,9 +90,11 @@ function summarize() {
   const matchA = a.reviews?.find((r) => r.questionIndex === 0);
   const essayA = a.reviews?.find((r) => r.questionIndex === 1);
   const mcA = a.reviews?.find((r) => r.questionIndex === 2);
+  const puzzleA = a.reviews?.find((r) => r.questionIndex === 3);
+  const puzzleB = b.reviews?.find((r) => r.questionIndex === 3);
 
-  const okA3 = a.correctCount === 3;
-  const okReviews = a.reviews?.length === 3;
+  const okA3 = a.correctCount === 3 && a.totalQuestions === 4;
+  const okReviews = a.reviews?.length === 4;
   const okMatch =
     matchA?.isCorrect === true &&
     matchA.correctAnswerTexts?.some((t) => t.includes("Jakarta → Indonesia")) &&
@@ -102,6 +106,8 @@ function summarize() {
   const okMc = mcA?.isCorrect === true;
   const okPartial = b.finalScore > 0 && b.finalScore < a.finalScore;
   const okPartialFlag = b.reviews?.find((r) => r.questionIndex === 0)?.isCorrect === false;
+  const okFloorA = puzzleA?.isCorrect === false;
+  const okLegitB = puzzleB?.isCorrect === true;
 
   console.log("\n=== RINGKASAN UJI TIPE BARU ===");
   console.log("A 3/3 benar            :", okA3, `(${a.correctCount}/${a.totalQuestions}, skor ${a.finalScore})`);
@@ -116,7 +122,10 @@ function summarize() {
     "| B matching salah tapi >0:",
     okPartialFlag
   );
-  const pass = okA3 && okReviews && okMatch && okEssay && okMc && okPartial && okPartialFlag;
+  console.log("puzzle A instan difloor:", okFloorA, `(benar=${puzzleA?.isCorrect})`);
+  console.log("puzzle B lewat floor   :", okLegitB, `(benar=${puzzleB?.isCorrect})`);
+  const pass =
+    okA3 && okReviews && okMatch && okEssay && okMc && okPartial && okPartialFlag && okFloorA && okLegitB;
   console.log(pass ? "\n=== SEMUA LULUS ===" : "\n=== ADA YANG GAGAL ===");
   process.exit(pass ? 0 : 7);
 }
@@ -135,6 +144,9 @@ A.on("question:show", async (p) => {
       { pin, questionIndex: 1, optionIndexes: [0], textAnswer: "Sistem Informasi Akademik Pelajar" },
       "A-esai"
     );
+  } else if (p.questionIndex === 3) {
+    // Puzzle: A mengklaim "selesai" seketika — server harus menganggapnya salah.
+    await emitAck(A, "player:answer", { pin, questionIndex: 3, optionIndexes: [1] }, "A-puzzle-instan");
   } else {
     await emitAck(A, "player:answer", { pin, questionIndex: p.questionIndex, optionIndexes: [0] }, `A-q${p.questionIndex + 1}`);
   }
@@ -157,6 +169,10 @@ B.on("question:show", async (p) => {
       { pin, questionIndex: 1, optionIndexes: [0], textAnswer: "jawaban asal-asalan" },
       "B-esai-salah"
     );
+  } else if (p.questionIndex === 3) {
+    // Puzzle: B menunggu lewat floor (6 dtk) lalu mengklaim selesai → benar.
+    await sleep(7_000);
+    await emitAck(B, "player:answer", { pin, questionIndex: 3, optionIndexes: [1] }, "B-puzzle-7dtk");
   } else {
     await emitAck(B, "player:answer", { pin, questionIndex: p.questionIndex, optionIndexes: [1] }, `B-q${p.questionIndex + 1}`);
   }
