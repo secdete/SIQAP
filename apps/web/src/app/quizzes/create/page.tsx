@@ -25,6 +25,7 @@ import {
   FileText,
   Upload,
   Image as ImageIcon,
+  ChevronDown,
 } from "lucide-react";
 
 interface OptionItem {
@@ -184,6 +185,8 @@ export default function CreateQuizPage() {
       explanation: "",
     },
   ]);
+  // Accordion: index soal yang editor lengkapnya terbuka; -1 = semua tertutup.
+  const [openQuestionIdx, setOpenQuestionIdx] = useState(0);
 
   // AI Modal State
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
@@ -229,11 +232,17 @@ export default function CreateQuizPage() {
         explanation: "",
       },
     ]);
+    setOpenQuestionIdx(questions.length);
   };
 
   const handleRemoveQuestion = (qIdx: number) => {
     if (questions.length <= 1) return;
     setQuestions(questions.filter((_, idx) => idx !== qIdx));
+    setOpenQuestionIdx((prev) => {
+      if (prev > qIdx) return prev - 1;
+      if (prev === qIdx) return Math.max(0, qIdx - 1);
+      return prev;
+    });
   };
 
   const handleQuestionTextChange = (qIdx: number, val: string) => {
@@ -541,6 +550,7 @@ export default function CreateQuizPage() {
         );
 
         setQuestions(generated);
+        setOpenQuestionIdx(0);
         setIsAiModalOpen(false);
       }
     } catch (err: unknown) {
@@ -882,17 +892,72 @@ export default function CreateQuizPage() {
             </div>
           </div>
 
-          {questions.map((q, qIdx) => (
+          {questions.map((q, qIdx) => {
+            const typeShort = (
+              QUESTION_THEMES.find(
+                (t) =>
+                  t.id === q.type ||
+                  (t.id === "multiple_choice" && q.type === "true_false")
+              ) ?? QUESTION_THEMES[0]
+            ).short;
+            return (
             <div
               key={qIdx}
-              className="bg-siqap-cream border-2 border-siqap-border rounded-3xl p-6 shadow-md relative"
+              className={`bg-siqap-cream border-2 border-siqap-border rounded-3xl shadow-md relative ${
+                qIdx === openQuestionIdx ? "p-6" : "py-3 px-4"
+              }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-siqap-border mb-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-black uppercase tracking-wider bg-siqap-navy text-white px-3 py-1 rounded-xl">
-                    Nomor #{qIdx + 1}
+              {/* Baris ringkas: selalu tampil, berfungsi sebagai toggle accordion */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenQuestionIdx(qIdx === openQuestionIdx ? -1 : qIdx)
+                  }
+                  aria-expanded={qIdx === openQuestionIdx}
+                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                >
+                  <span className="text-xs font-black uppercase tracking-wider bg-siqap-navy text-white px-3 py-1 rounded-xl shrink-0">
+                    #{qIdx + 1}
                   </span>
+                  <span className="text-[11px] font-black bg-siqap-orange text-siqap-navy px-2.5 py-1 rounded-lg shrink-0">
+                    {typeShort}
+                  </span>
+                  <span
+                    className={`text-xs font-bold truncate ${
+                      (q.text || "").trim()
+                        ? "text-siqap-navy"
+                        : "text-siqap-muted italic"
+                    }`}
+                  >
+                    {(q.text || "").trim() || "Belum ada teks"}
+                  </span>
+                  <span className="ml-auto text-[11px] font-bold text-siqap-muted shrink-0">
+                    {q.timeLimitSec} dtk
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-siqap-orange shrink-0 transition-transform ${
+                      qIdx === openQuestionIdx ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                {questions.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveQuestion(qIdx)}
+                    aria-label={`Hapus soal ${qIdx + 1}`}
+                    title="Hapus soal ini"
+                    className="p-2 text-quiz-red hover:text-quiz-red-dark transition shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
 
+              {qIdx === openQuestionIdx && (
+                <>
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-siqap-border mb-4 mt-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <div className="inline-flex flex-wrap rounded-xl bg-white border border-siqap-border p-0.5 text-[11px] font-bold gap-0.5">
                     {QUESTION_THEMES.map((theme) => {
                       const active =
@@ -936,16 +1001,6 @@ export default function CreateQuizPage() {
                       <option value={120}>120 Detik</option>
                     </select>
                   </div>
-
-                  {questions.length > 1 && (
-                    <button
-                      onClick={() => handleRemoveQuestion(qIdx)}
-                      className="p-1.5 text-quiz-red hover:text-quiz-red-dark transition"
-                      title="Hapus soal ini"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -1524,8 +1579,11 @@ export default function CreateQuizPage() {
                   className="w-full text-xs font-medium p-2.5 rounded-xl bg-white border border-siqap-border text-siqap-navy-dark placeholder:text-siqap-muted focus:outline-none focus:border-siqap-orange transition"
                 />
               </div>
+                </>
+              )}
             </div>
-          ))}
+            );
+          })}
 
           <button
             type="button"
