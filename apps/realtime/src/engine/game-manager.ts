@@ -32,6 +32,12 @@ import { sanitizeNickname, isNicknameAllowed } from "../socket/profanity.js";
  * to skip ahead earlier).
  */
 export const INTRO_DURATION_MS = 1_200;
+/**
+ * Anti-cheat floor for `puzzle` claims: the "solved" flag comes from the
+ * client, and a human cannot reassemble a picture puzzle this fast — so any
+ * claim arriving earlier scores as not solved.
+ */
+export const PUZZLE_MIN_RESPONSE_MS = 6_000;
 export const REVEAL_AUTO_ADVANCE_MS = 3_500;
 export const LEADERBOARD_AUTO_ADVANCE_MS = 3_000;
 
@@ -114,10 +120,11 @@ function buildPublicQuestionShow(
 /**
  * Evaluates a player's answer against a question across all 6 quiz themes.
  */
-function evaluateAnswer(
+export function evaluateAnswer(
   question: QuestionInput,
   optionIndexes: number[],
-  textAnswer?: string
+  textAnswer?: string,
+  responseMs?: number
 ): { isCorrect: boolean; matchRatio: number } {
   if (question.type === "essay") {
     const cleaned = normalizeEssay(textAnswer || "");
@@ -130,6 +137,10 @@ function evaluateAnswer(
   }
 
   if (question.type === "puzzle") {
+    // Instant "solved" claims are treated as unsolved (see PUZZLE_MIN_RESPONSE_MS).
+    if (responseMs !== undefined && responseMs < PUZZLE_MIN_RESPONSE_MS) {
+      return { isCorrect: false, matchRatio: 0 };
+    }
     const solved = optionIndexes[0] === 1;
     return { isCorrect: solved, matchRatio: solved ? 1 : 0 };
   }
@@ -502,10 +513,10 @@ export class GameManager {
       currentAnswers.map((a) => [a.playerId, a])
     );
 
-    const isAnswerCorrect = (qIdx: number, optionIndexes: number[], textAnswer?: string): boolean => {
+    const isAnswerCorrect = (qIdx: number, ans?: StoredAnswer): boolean => {
       const q = session.questions[qIdx];
-      if (!q) return false;
-      return evaluateAnswer(q, optionIndexes, textAnswer).isCorrect;
+      if (!q || !ans) return false;
+      return evaluateAnswer(q, ans.optionIndexes, ans.textAnswer, ans.responseMs).isCorrect;
     };
 
     const monitorPlayers: HostMonitorPlayer[] = sorted.map((player, idx) => {
@@ -520,7 +531,7 @@ export class GameManager {
         responseSumMs += ans.responseMs;
 
         const canRevealQ = qIdx < session.questionIndex || (qIdx === session.questionIndex && isCurrentRevealed);
-        if (canRevealQ && isAnswerCorrect(qIdx, ans.optionIndexes, ans.textAnswer)) {
+        if (canRevealQ && isAnswerCorrect(qIdx, ans)) {
           correctCount++;
         }
       }
@@ -528,7 +539,7 @@ export class GameManager {
       const currentAns = currentAnswerByPlayer.get(player.playerId);
       const currentIsCorrect =
         currentAns && isCurrentRevealed
-          ? isAnswerCorrect(session.questionIndex, currentAns.optionIndexes, currentAns.textAnswer)
+          ? isAnswerCorrect(session.questionIndex, currentAns)
           : null;
 
       return {
@@ -551,7 +562,7 @@ export class GameManager {
     if (currentAnswers.length > 0) {
       const ordered = [...currentAnswers].sort((a, b) => a.responseMs - b.responseMs);
       const preferred = isCurrentRevealed
-        ? ordered.find((a) => isAnswerCorrect(session.questionIndex, a.optionIndexes, a.textAnswer)) ?? ordered[0]
+        ? ordered.find((a) => isAnswerCorrect(session.questionIndex, a)) ?? ordered[0]
         : ordered[0];
       const matchedPlayer = players.find((p) => p.playerId === preferred.playerId);
       if (matchedPlayer) {
@@ -560,7 +571,7 @@ export class GameManager {
           nickname: matchedPlayer.nickname,
           responseMs: preferred.responseMs,
           isCorrect: isCurrentRevealed
-            ? isAnswerCorrect(session.questionIndex, preferred.optionIndexes, preferred.textAnswer)
+            ? isAnswerCorrect(session.questionIndex, preferred)
             : null,
         };
       }
@@ -630,7 +641,7 @@ export class GameManager {
       const ans = allAnswers[qIdx]?.find((a) => a.playerId === player.playerId);
       const playerChoices = ans?.optionIndexes ?? [];
 
-      const { isCorrect } = evaluateAnswer(question, playerChoices, ans?.textAnswer);
+      const { isCorrect } = evaluateAnswer(question, playerChoices, ans?.textAnswer, ans?.responseMs);
 
       const rightPool = session.matchingRightOptions?.[qIdx];
       let yourAnswerTexts: string[];
@@ -1159,7 +1170,8 @@ export class GameManager {
           const { isCorrect, matchRatio } = evaluateAnswer(
             currentQuestion,
             ans.optionIndexes,
-            ans.textAnswer
+            ans.textAnswer,
+            responseMs
           );
 
           if (matchRatio > 0) {
@@ -1338,7 +1350,8 @@ export class GameManager {
             const { isCorrect, matchRatio } = evaluateAnswer(
               question,
               ans.optionIndexes,
-              ans.textAnswer
+              ans.textAnswer,
+              ans.responseMs
             );
 
             await prisma.answer.create({

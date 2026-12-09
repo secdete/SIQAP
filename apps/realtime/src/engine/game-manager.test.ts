@@ -8,12 +8,15 @@ import {
   QuestionReveal,
   QuestionShow,
   QuestionTick,
+  QuestionInput,
 } from "@siqap/shared";
 import {
   GameManager,
   HostSnapshotEvent,
   TypedServer,
   INTRO_DURATION_MS,
+  PUZZLE_MIN_RESPONSE_MS,
+  evaluateAnswer,
 } from "./game-manager.js";
 import { MemorySessionStore } from "../store/memory.js";
 
@@ -117,6 +120,64 @@ describe("GameManager State Machine", () => {
     const session = await store.getSession(pin);
     expect(session!.paused).toBe(false);
     expect(session!.endsAt).toBeGreaterThan(Date.now());
+  });
+
+  const puzzleQuestion: QuestionInput = {
+    type: "puzzle",
+    text: "Susun potongan gambar ini menjadi utuh secepat mungkin!",
+    options: [{ text: "3", icon: "sd-park" }],
+    correctIndexes: [1],
+    timeLimitSec: 45,
+    pointsMode: "standard",
+  };
+
+  it("treats instant puzzle claims as unsolved (anti-cheat floor)", () => {
+    // Within the floor window the claim flag is discounted entirely.
+    expect(evaluateAnswer(puzzleQuestion, [1], undefined, 1_000).isCorrect).toBe(false);
+    expect(evaluateAnswer(puzzleQuestion, [1], undefined, 1_000).matchRatio).toBe(0);
+    // At/after the floor the claim counts as solved.
+    expect(evaluateAnswer(puzzleQuestion, [1], undefined, PUZZLE_MIN_RESPONSE_MS).isCorrect).toBe(true);
+    // Wrong or missing claims stay wrong regardless of timing.
+    expect(evaluateAnswer(puzzleQuestion, [0], undefined, 10_000).isCorrect).toBe(false);
+    expect(evaluateAnswer(puzzleQuestion, [], undefined, 10_000).isCorrect).toBe(false);
+    // Other types ignore the floor parameter.
+    const mc: QuestionInput = {
+      type: "multiple_choice",
+      text: "Benar?",
+      options: [{ text: "Ya" }, { text: "Tidak" }],
+      correctIndexes: [0],
+      timeLimitSec: 20,
+      pointsMode: "standard",
+    };
+    expect(evaluateAnswer(mc, [0], undefined, 500).isCorrect).toBe(true);
+  });
+
+  it("awards zero points for a floored puzzle claim and points for a legitimate one", async () => {
+    // Instant claim (responseMs ≈ 1s < floor) → recorded but scores nothing.
+    const fast = await gameManager.createGame("quiz-123");
+    const fastJoin = await gameManager.joinPlayer(fast.pin, "Siti", "socket-1");
+    await store.updateSession(fast.pin, {
+      phase: "QUESTION_ACTIVE",
+      questions: [puzzleQuestion],
+      startedAt: Date.now() - 1_000,
+      endsAt: Date.now() + 44_000,
+    });
+    expect((await gameManager.submitAnswer(fast.pin, fastJoin.playerId!, 0, [1])).ok).toBe(true);
+    const floored = (await store.getPlayers(fast.pin)).find((p) => p.playerId === fastJoin.playerId);
+    expect(floored?.score).toBe(0);
+
+    // Claim after the floor (responseMs ≈ 10s) → normal points.
+    const slow = await gameManager.createGame("quiz-123");
+    const slowJoin = await gameManager.joinPlayer(slow.pin, "Budi", "socket-1");
+    await store.updateSession(slow.pin, {
+      phase: "QUESTION_ACTIVE",
+      questions: [puzzleQuestion],
+      startedAt: Date.now() - 10_000,
+      endsAt: Date.now() + 35_000,
+    });
+    expect((await gameManager.submitAnswer(slow.pin, slowJoin.playerId!, 0, [1])).ok).toBe(true);
+    const legit = (await store.getPlayers(slow.pin)).find((p) => p.playerId === slowJoin.playerId);
+    expect(legit?.score ?? 0).toBeGreaterThan(0);
   });
 });
 
@@ -521,9 +582,10 @@ describe("GameManager direct-advance flow", () => {
     expect((await store.getPlayer(pin, siti.playerId!))!.score).toBeGreaterThan(0);
     expect((await store.getPlayer(pin, budi.playerId!))!.score).toBe(0);
 
-    // Next question is puzzle (index 1): [1] = solved, [0] = not solved
+    // Next question is puzzle (index 1): [1] = solved, [0] = not solved.
+    // Wait past PUZZLE_MIN_RESPONSE_MS so the anti-cheat floor does not apply.
     await vi.advanceTimersByTimeAsync(INTRO_DURATION_MS);
-    await vi.advanceTimersByTimeAsync(3_000);
+    await vi.advanceTimersByTimeAsync(PUZZLE_MIN_RESPONSE_MS + 1_000);
     await gameManager.submitAnswer(pin, siti.playerId!, 1, [1]);
     await gameManager.submitAnswer(pin, budi.playerId!, 1, [0]);
 
