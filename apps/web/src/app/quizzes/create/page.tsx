@@ -1544,7 +1544,7 @@ export default function CreateQuizPage() {
                           value={opt.text}
                           onChange={(e) => handleOptionTextChange(qIdx, oIdx, e.target.value)}
                           placeholder={`Teks jawaban ${badge.label}`}
-                          className="flex-1 text-xs font-bold text-siqap-navy-dark bg-transparent focus:outline-none"
+                          className="flex-1 min-w-0 h-10 text-xs font-bold text-siqap-navy-dark bg-transparent focus:outline-none"
                         />
 
                         <button
