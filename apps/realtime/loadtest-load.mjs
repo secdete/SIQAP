@@ -75,7 +75,27 @@ let pin = null;
 
 async function connectPlayer(name) {
   const t0 = Date.now();
-  const s = io(URL, { transports: ["websocket"], reconnection: false, timeout: 30_000 });
+  // Reconnect + player:rejoin meniru aplikasi asli: storm ping-timeout di
+  // produksi membunuh socket sementara (uji #6: 139 putus saat ramp), dan
+  // pemain sungguhan pulih lewat rejoin — tanpa ini game hanya terukur pada
+  // ~111 hidup, bukan mendekati 250.
+  const s = io(URL, {
+    transports: ["websocket"],
+    reconnection: true,
+    reconnectionAttempts: 20,
+    reconnectionDelay: 1_000,
+    timeout: 30_000,
+  });
+  let rejoinToken = null;
+  s.on("connect", async () => {
+    if (!rejoinToken) return; // sambungan pertama: join ditangani di bawah
+    const r = await emitAck(s, "player:rejoin", { pin, rejoinToken });
+    log(
+      r.ack?.ok
+        ? `${name} rejoin OK (fase ${r.ack.phase ?? "?"})`
+        : `${name} rejoin gagal: ${JSON.stringify(r.ack)}`
+    );
+  });
   s.on("connect_error", () => stat.connectErrors++);
   s.on("disconnect", () => stat.disconnects++);
   watched(s, name, t0);
@@ -133,6 +153,7 @@ async function connectPlayer(name) {
   if (j.ack?.ok) {
     stat.joinOk++;
     stat.joinMs.push(j.ms);
+    rejoinToken = j.ack.rejoinToken ?? null;
     return { ok: true, socket: s, connectMs };
   }
   if (j.ack?.error === "RATE_LIMITED") stat.joinRateLimited++;
