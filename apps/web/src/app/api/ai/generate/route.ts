@@ -7,12 +7,14 @@ import { GenerateQuizInput, GenerateQuizOutput } from "@siqap/shared";
 // AI Studio, so no proxy key (e.g. 9router) can be picked up by accident.
 const AI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
 const AI_KEY = process.env.GEMINI_API_KEY || "";
+// Candidate list verified against GET /v1beta/models on 2026-12-11:
+// gemini-2.0-flash no longer exists (404) and was dropped; gemini-3.6-flash
+// is valid. First entry wins unless AI_MODEL overrides it.
 const MODEL_CANDIDATES = Array.from(
   new Set([
     process.env.AI_MODEL || "gemini-2.5-flash",
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
     "gemini-3.6-flash",
   ])
 );
