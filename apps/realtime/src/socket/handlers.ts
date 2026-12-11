@@ -12,6 +12,7 @@ import {
   ServerToClientEvents,
 } from "@siqap/shared";
 import { GameManager, HostSnapshotEvent, TypedServer } from "../engine/game-manager.js";
+import { clientIpOf } from "./client-ip.js";
 import { SocketRateLimiter } from "./rate-limit.js";
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -24,7 +25,9 @@ type LimitedAck = (r: { ok: false; error: ErrorCode }) => void;
 const rateLimiter = new SocketRateLimiter();
 
 export function registerSocketHandlers(_io: TypedServer, socket: TypedSocket, gameManager: GameManager): void {
-  const clientIp = socket.handshake.address || "unknown";
+  // Key the §12 join limiter on the real client, not the proxy address —
+  // see client-ip.ts for why handshake.address alone breaks at event scale.
+  const clientIp = clientIpOf(socket.handshake);
 
   /**
    * Every event passes through the CONTRACT §12 rate limit before its handler:

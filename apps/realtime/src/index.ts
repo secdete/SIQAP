@@ -30,7 +30,12 @@ const io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
     credentials: true,
   },
   pingInterval: 10000,
-  pingTimeout: 5000,
+  // 5000 false-kicked sockets whose client stalled briefly: load test runs
+  // #3/#4 showed mass "ping timeout" disconnects whenever a client's pong
+  // was late by >5s (busy phone, broadcast burst). 20s is socket.io's
+  // default — still detects genuinely dead connections, no longer punishes
+  // a momentary stall mid-question.
+  pingTimeout: 20000,
 });
 
 const store = getSessionStore();
