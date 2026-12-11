@@ -14,7 +14,7 @@ if (!QUIZ_ID) {
 }
 
 const PER_WINDOW = 10; // MAX_JOINS_PER_MINUTE (rate-limit.ts)
-const WINDOW_MS = 61_000; // jendela tetap 60 dtk dari join pertama + margin
+const WINDOW_MS = 63_000; // jendela tetap 60 dtk dari join pertama + margin 3 dtk
 const ANSWER_SPREAD_MS = 3_000; // jawaban menyebar seperti pemain nyata
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,12 +42,19 @@ const stat = {
   finals: 0,
 };
 
-// ---- Host: buat sesi ----
-const host = io(URL, { transports: ["websocket"], reconnection: false, timeout: 60_000 });
-host.on("connect_error", (e) => {
-  stat.connectErrors++;
-  log("host connect_error:", e.message);
-});
+// Player sockets kept for survivor counts: run #3 showed sockets can be
+// kicked mid-ramp, so "joined" and "still connected at start" differ.
+const playerSockets = [];
+let aliveAtStart = 0;
+
+// A socket can die silently during a long lobby wait; log it the moment it
+// happens (with uptime) instead of only counting it in the final report.
+const watched = (sock, name, t0) => {
+  sock.on("disconnect", (reason) =>
+    log(`PUTUS ${name} setelah ${Math.round((Date.now() - t0) / 1000)}dtk: ${reason}`)
+  );
+  sock.on("connect_error", (e) => log(`ERR ${name}: ${e.message}`));
+};
 
 const emitAck = (sock, ev, payload) =>
   new Promise((resolve) => {
@@ -59,6 +66,15 @@ const emitAck = (sock, ev, payload) =>
     });
   });
 
+// ---- Host: buat sesi ----
+const host = io(URL, { transports: ["websocket"], reconnection: false, timeout: 60_000 });
+watched(host, "host", Date.now());
+host.on("connect_error", (e) => {
+  stat.connectErrors++;
+  log("host connect_error:", e.message);
+});
+host.on("game:phase", (p) => log("host phase:", p?.phase ?? JSON.stringify(p)));
+
 let pin = null;
 
 async function connectPlayer(name) {
@@ -66,6 +82,7 @@ async function connectPlayer(name) {
   const s = io(URL, { transports: ["websocket"], reconnection: false, timeout: 30_000 });
   s.on("connect_error", () => stat.connectErrors++);
   s.on("disconnect", () => stat.disconnects++);
+  watched(s, name, t0);
   s.on("question:show", (p) => {
     const at = Date.now();
     const prev = stat.showFirst.get(p.questionIndex);
@@ -152,8 +169,14 @@ async function connectPlayer(name) {
     const waveStart = Date.now();
     const batch = Math.min(PER_WINDOW, TOTAL - joined);
     const results = await Promise.all(
-      Array.from({ length: batch }, (_, i) => connectPlayer(`Beban-${joined + i + 1}`))
+      Array.from({ length: batch }, (_, i) =>
+        // Stagger: 10 simultaneous TLS handshakes plus the roster-broadcast
+        // burst stall this single-process harness for >5s, which trips the
+        // server's 5s pong deadline and gets sockets kicked (run #3 finding).
+        sleep(i * 300).then(() => connectPlayer(`Beban-${joined + i + 1}`))
+      )
     );
+    results.filter((r) => r.ok && r.socket).forEach((r) => playerSockets.push(r.socket));
     joined += results.filter((r) => r.ok).length;
     log(
       `gelombang ${wave + 1}: ok=${results.filter((r) => r.ok).length}/${batch} ` +
@@ -165,6 +188,8 @@ async function connectPlayer(name) {
     }
   }
   log(`join selesai dalam ${((Date.now() - started) / 60_000).toFixed(1)} menit — joinOk=${stat.joinOk}`);
+  aliveAtStart = playerSockets.filter((s) => s.connected).length;
+  log(`masih terhubung saat start: ${aliveAtStart}/${stat.joinOk}`);
 
   const st = await emitAck(host, "host:start", { pin });
   if (!st.ack?.ok) {
@@ -188,6 +213,7 @@ async function connectPlayer(name) {
 
   console.log("\n=== RINGKASAN UJI BEBAN PRODUKSI ===");
   console.log(`target / join ok        : ${TOTAL} / ${stat.joinOk}`);
+  console.log(`terhubung saat start    : ${aliveAtStart}/${stat.joinOk}`);
   console.log(`join RATE_LIMITED       : ${stat.joinRateLimited} (batas 10/menit/IP)`);
   console.log(`join gagal lain         : ${stat.joinOtherFail}`);
   console.log(`connect error / putus   : ${stat.connectErrors} / ${stat.disconnects}`);
