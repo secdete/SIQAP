@@ -25,9 +25,37 @@ const anton = Anton({
 });
 
 export const metadata: Metadata = {
-  title: "SIQAP • Sistem Informasi Akademik Pelajar",
+  metadataBase: new URL("https://siqap.vercel.app"),
+  title: {
+    default: "SIQAP • Sistem Informasi Akademik Pelajar",
+    template: "%s • SIQAP",
+  },
   description:
     "Platform kuis interaktif multiplayer realtime. Host kuis kelas, pameran, atau event dengan kapasitas 100-300 pemain gratis, AI quiz generator, dan scoring otomatis.",
+  keywords: [
+    "kuis interaktif",
+    "quiz realtime",
+    "kuis kelas",
+    "AI quiz generator",
+    "kuis multiplayer",
+    "SIQAP",
+  ],
+  openGraph: {
+    type: "website",
+    locale: "id_ID",
+    url: "https://siqap.vercel.app",
+    siteName: "SIQAP",
+    title: "SIQAP • Sistem Informasi Akademik Pelajar",
+    description:
+      "Platform kuis interaktif multiplayer realtime. Host kuis kelas, pameran, atau event dengan kapasitas 100-300 pemain gratis, AI quiz generator, dan scoring otomatis.",
+  },
+  twitter: {
+    card: "summary",
+    title: "SIQAP • Sistem Informasi Akademik Pelajar",
+    description:
+      "Platform kuis interaktif multiplayer realtime gratis untuk 100-300 pemain, lengkap dengan AI quiz generator.",
+  },
+  robots: { index: true, follow: true },
 };
 
 export default function RootLayout({
