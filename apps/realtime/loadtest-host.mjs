@@ -99,6 +99,9 @@ host.on("disconnect", () => {
 
   const waitStart = Date.now();
   while (!existsSync(READY_FILE) && Date.now() - waitStart < 40 * 60_000) {
+    // Sentuh ulang pin.txt tiap siklus: ramp memakai mtime sebagai tanda
+    // host masih hidup — kalau host mati, file basi dan ramp menolaknya.
+    writeFileSync(PIN_FILE, String(pin));
     await sleep(2000);
   }
   if (!existsSync(READY_FILE)) {

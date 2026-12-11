@@ -146,9 +146,12 @@ async function connectPlayer(name) {
 
 (async () => {
   mkdirSync(STATE_DIR, { recursive: true });
-  const launchedAt = Date.now() - 5_000;
   const pinWaitStart = Date.now();
-  while (!(existsSync(PIN_FILE) && statSync(PIN_FILE).mtimeMs >= launchedAt)) {
+  // Terima PIN yang disentuh host dalam 60 dtk terakhir: host menulis file
+  // ini tiap 2 dtk selama menunggu ramp, jadi mtime segar = host hidup;
+  // file peninggalan host lama justru basi dan ditolak (uji #6).
+  const freshWithinMs = 60_000;
+  while (!(existsSync(PIN_FILE) && Date.now() - statSync(PIN_FILE).mtimeMs <= freshWithinMs)) {
     if (Date.now() - pinWaitStart > 120_000) {
       log("PIN dari host tidak muncul dalam 120dtk — loadtest-host.mjs jalan?");
       process.exit(2);
