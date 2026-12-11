@@ -1,16 +1,13 @@
 // Peran host uji beban: buat sesi, tulis PIN ke file state, tunggu penanda
 // "ramp selesai" dari loadtest-load.mjs, lalu start game dan catat fase.
 // Dipisah dari proses pemain supaya socket host tidak ikut tersendat saat
-// menerima broadcast roster ratusan pemain — penyebab gagalnya uji #1-#4
-// (host mati ping timeout sebelum host:start sempat dieksekusi).
+// menerima broadcast roster ratusan pemain. Reconnect + host:rejoin aktif:
+// produksi masih jalan dengan pingTimeout 5000 (fix e2b7928 belum ter-deploy),
+// jadi socket kena buang pada "storm" ~15-20 dtk (uji #1/#4/#5) — halaman
+// host asli pulih lewat rejoin, skrip ini menirunya.
 // Pakai: node loadtest-host.mjs <quizId>
 import { io } from "socket.io-client";
-import {
-  existsSync,
-  mkdirSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const URL = "https://siqap-realtime.onrender.com";
@@ -48,14 +45,36 @@ mkdirSync(STATE_DIR, { recursive: true });
 rmSync(PIN_FILE, { force: true });
 rmSync(READY_FILE, { force: true });
 
-const host = io(URL, { transports: ["websocket"], reconnection: false, timeout: 60_000 });
+const host = io(URL, {
+  transports: ["websocket"],
+  reconnection: true,
+  reconnectionAttempts: 60,
+  reconnectionDelay: 1_000,
+  timeout: 60_000,
+});
 watched(host, "host", Date.now());
+
+let pin = null;
+let hostToken = null;
+let attached = false;
 
 const phases = [];
 host.on("game:phase", (p) => {
   const phase = p?.phase ?? JSON.stringify(p);
   phases.push(`${new Date().toISOString().slice(11, 19)} ${phase}`);
   log("fase:", phase);
+});
+
+// Sambungan ULANG (bukan yang pertama): rejoin pakai token supaya host tetap
+// menempel ke sesi setelah socket dibuang server.
+host.on("connect", async () => {
+  if (!hostToken || !pin) return; // sambungan pertama ditangani di main()
+  const r = await emitAck(host, "host:rejoin", { pin, hostToken });
+  attached = r.ack?.ok === true;
+  log(attached ? "host:rejoin OK setelah reconnect" : `host:rejoin gagal: ${JSON.stringify(r.ack)}`);
+});
+host.on("disconnect", () => {
+  attached = false;
 });
 
 (async () => {
@@ -72,7 +91,9 @@ host.on("game:phase", (p) => {
     log("host:create gagal:", JSON.stringify(hc.ack));
     process.exit(3);
   }
-  const pin = hc.ack.pin ?? hc.ack.data?.pin;
+  pin = hc.ack.pin ?? hc.ack.data?.pin;
+  hostToken = hc.ack.hostToken ?? hc.ack.data?.hostToken;
+  attached = true;
   writeFileSync(PIN_FILE, String(pin));
   log(`sesi PIN ${pin} — menunggu penanda ramp selesai...`);
 
@@ -85,6 +106,22 @@ host.on("game:phase", (p) => {
     process.exit(5);
   }
   log(`ramp selesai (menunggu ${Math.round((Date.now() - waitStart) / 1000)}dtk) — host:start`);
+
+  // Pastikan host benar-benar menempel sebelum start (bisa saja baru kena
+  // kick dan rejoin masih berjalan).
+  const attachWait = Date.now();
+  while (!attached && Date.now() - attachWait < 30_000) {
+    if (host.connected && !attached) {
+      const r = await emitAck(host, "host:rejoin", { pin, hostToken });
+      attached = r.ack?.ok === true;
+      if (attached) log("host:rejoin OK (manual)");
+    }
+    await sleep(1000);
+  }
+  if (!attached) {
+    log("host tidak menempel (rejoin gagal) — batal start");
+    process.exit(7);
+  }
 
   const st = await emitAck(host, "host:start", { pin });
   if (!st.ack?.ok) {

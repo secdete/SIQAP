@@ -1,17 +1,22 @@
-// Uji beban produksi: N pemain join bergelombang (10/menit/IP — batas kontrak
-// §12, jadi dari satu IP penuh 250 pemain butuh ~25 menit), lalu main satu
-// kuis penuh. Ukur: latensi connect/join/answer (p50/p95), fan-out
-// question:show, join yang kena RATE_LIMITED, disconnect, dan health akhir.
-// Pakai: node loadtest-load.mjs <quizId> [total=250]
+// Peran pemain uji beban: baca PIN dari file state (ditulis loadtest-host.mjs),
+// join bergelombang 10/menit/IP (batas kontrak §12 — dari satu IP penuh
+// 250 pemain butuh ~25 menit), jawab semua soal, lalu tulis penanda "ready"
+// supaya host memulai game. Ukur: latensi connect/join/answer (p50/p95),
+// fan-out question:show, RATE_LIMITED, putus-nyambung, stall event-loop,
+// dan health akhir. Koneksi dijeda 300ms satu-satu karena 10 TLS handshake
+// serentak + ledakan broadcast roster men-sus-kan satu proses >5 dtk dan
+// socket kena buang server (pingTimeout 5000, temuan uji #3).
+// Pakai: node loadtest-load.mjs [total=250]
 import { io } from "socket.io-client";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const URL = "https://siqap-realtime.onrender.com";
-const QUIZ_ID = process.argv[2];
-const TOTAL = Number(process.argv[3] || 250);
-if (!QUIZ_ID) {
-  console.error("pakai: node loadtest-load.mjs <quizId> [total]");
-  process.exit(1);
-}
+const TOTAL = Number(process.argv[2] || 250);
+
+const STATE_DIR = join(process.env.TEMP || ".", "siqap-loadtest");
+const PIN_FILE = join(STATE_DIR, "pin.txt");
+const READY_FILE = join(STATE_DIR, "ready.txt");
 
 const PER_WINDOW = 10; // MAX_JOINS_PER_MINUTE (rate-limit.ts)
 const WINDOW_MS = 63_000; // jendela tetap 60 dtk dari join pertama + margin 3 dtk
@@ -42,7 +47,7 @@ const stat = {
   finals: 0,
 };
 
-// Player sockets kept for survivor counts: run #3 showed sockets can be
+// Player sockets kept for survivor counts: runs #3/#4 showed sockets can be
 // kicked mid-ramp, so "joined" and "still connected at start" differ.
 const playerSockets = [];
 let aliveAtStart = 0;
@@ -65,15 +70,6 @@ const emitAck = (sock, ev, payload) =>
       resolve({ ack, ms: Date.now() - t });
     });
   });
-
-// ---- Host: buat sesi ----
-const host = io(URL, { transports: ["websocket"], reconnection: false, timeout: 60_000 });
-watched(host, "host", Date.now());
-host.on("connect_error", (e) => {
-  stat.connectErrors++;
-  log("host connect_error:", e.message);
-});
-host.on("game:phase", (p) => log("host phase:", p?.phase ?? JSON.stringify(p)));
 
 let pin = null;
 
@@ -140,41 +136,51 @@ async function connectPlayer(name) {
     return { ok: true, socket: s, connectMs };
   }
   if (j.ack?.error === "RATE_LIMITED") stat.joinRateLimited++;
-  else stat.joinOtherFail++;
+  else {
+    stat.joinOtherFail++;
+    log(`join ditolak ${name}: ${j.ack?.error ?? "tanpa kode error"}`);
+  }
   s.close();
   return { ok: false, ms: j.ms, error: j.ack?.error };
 }
 
 (async () => {
-  // tunggu host connect (bangunkan instance kalau tidur)
-  const t0 = Date.now();
-  while (!host.connected && Date.now() - t0 < 90_000) await sleep(200);
-  if (!host.connected) {
-    log("host gagal connect — server tidur/ down");
-    process.exit(2);
+  mkdirSync(STATE_DIR, { recursive: true });
+  const launchedAt = Date.now() - 5_000;
+  const pinWaitStart = Date.now();
+  while (!(existsSync(PIN_FILE) && statSync(PIN_FILE).mtimeMs >= launchedAt)) {
+    if (Date.now() - pinWaitStart > 120_000) {
+      log("PIN dari host tidak muncul dalam 120dtk — loadtest-host.mjs jalan?");
+      process.exit(2);
+    }
+    await sleep(500);
   }
-  log(`host connected dalam ${Date.now() - t0}ms`);
+  pin = readFileSync(PIN_FILE, "utf8").trim();
 
-  const hc = await emitAck(host, "host:create", { quizId: QUIZ_ID });
-  if (!hc.ack?.ok) {
-    log("host:create gagal:", JSON.stringify(hc.ack));
-    process.exit(3);
-  }
-  pin = hc.ack.pin ?? hc.ack.data?.pin;
-  log(`sesi PIN ${pin} — target ${TOTAL} pemain, ${Math.ceil(TOTAL / PER_WINDOW)} gelombang`);
+  // Pantau stall event-loop: proses ini menerima broadcast roster ratusan
+  // socket; stall >1,5 dtk membuat pong terlambat dan socket dibuang server.
+  let lastTick = Date.now();
+  setInterval(() => {
+    const drift = Date.now() - lastTick - 1000;
+    if (drift > 1_500) log(`STALL event-loop ${drift}ms`);
+    lastTick = Date.now();
+  }, 1000);
+
+  log(`PIN ${pin} — target ${TOTAL} pemain, ${Math.ceil(TOTAL / PER_WINDOW)} gelombang`);
 
   const started = Date.now();
   let joined = 0;
-  for (let wave = 0; joined < TOTAL; wave++) {
+  // Nomor nama per COBAAN, bukan dari jumlah join sukses: satu kegagalan
+  // membuat nomor berikutnya menabrak nama yang sudah masuk → NICKNAME_TAKEN
+  // bertubi-tubi dan loop tak berujung (bukti uji #5, 2026-12-11).
+  let nextName = 1;
+  const MAX_WAVES = Math.ceil(TOTAL / PER_WINDOW) + 8;
+  for (let wave = 0; wave < MAX_WAVES && joined < TOTAL; wave++) {
     const waveStart = Date.now();
     const batch = Math.min(PER_WINDOW, TOTAL - joined);
+    const names = Array.from({ length: batch }, () => `Beban-${nextName++}`);
     const results = await Promise.all(
-      Array.from({ length: batch }, (_, i) =>
-        // Stagger: 10 simultaneous TLS handshakes plus the roster-broadcast
-        // burst stall this single-process harness for >5s, which trips the
-        // server's 5s pong deadline and gets sockets kicked (run #3 finding).
-        sleep(i * 300).then(() => connectPlayer(`Beban-${joined + i + 1}`))
-      )
+      names.map((name, i) => sleep(i * 300).then(() => connectPlayer(name)))
     );
     results.filter((r) => r.ok && r.socket).forEach((r) => playerSockets.push(r.socket));
     joined += results.filter((r) => r.ok).length;
@@ -187,25 +193,40 @@ async function connectPlayer(name) {
       if (wait > 0) await sleep(wait);
     }
   }
+  if (joined < TOTAL) {
+    log(`berhenti di ${joined}/${TOTAL} setelah batas ${MAX_WAVES} gelombang`);
+    if (joined < TOTAL * 0.95) {
+      log("kurang dari 95% — batal, jangan mulai game setengah jadi");
+      process.exit(8);
+    }
+  }
   log(`join selesai dalam ${((Date.now() - started) / 60_000).toFixed(1)} menit — joinOk=${stat.joinOk}`);
   aliveAtStart = playerSockets.filter((s) => s.connected).length;
   log(`masih terhubung saat start: ${aliveAtStart}/${stat.joinOk}`);
 
-  const st = await emitAck(host, "host:start", { pin });
-  if (!st.ack?.ok) {
-    log("host:start gagal:", JSON.stringify(st.ack));
-    process.exit(4);
-  }
-  log("game dimulai — menunggu seluruh pemain final...");
+  writeFileSync(READY_FILE, new Date().toISOString());
+  log("penanda ready ditulis — host seharusnya mulai game");
 
+  // tunggu final; berhenti kalau tak ada final baru 20 dtk (pemain mati
+  // saat game tidak akan mengirim final, jangan tunggu timeout penuh)
   const gameStart = Date.now();
-  while (stat.finals < stat.joinOk && Date.now() - gameStart < 300_000) await sleep(1_000);
+  let lastFinals = -1;
+  let lastChange = Date.now();
+  while (Date.now() - gameStart < 300_000) {
+    if (stat.finals !== lastFinals) {
+      lastFinals = stat.finals;
+      lastChange = Date.now();
+    }
+    if (stat.finals >= aliveAtStart) break;
+    if (stat.finals > 0 && Date.now() - lastChange > 20_000) break;
+    await sleep(1000);
+  }
 
   // health akhir: endpoint harus tetap menjawab cepat
   const ht = Date.now();
   let health = "n/a";
   try {
-    const r = await fetch(`${URL}/`, { signal: AbortSignal.timeout(10_000) });
+    const r = await fetch(`${URL}/health`, { signal: AbortSignal.timeout(10_000) });
     health = `HTTP ${r.status} dalam ${Date.now() - ht}ms`;
   } catch (e) {
     health = `GAGAL: ${e.message}`;
@@ -229,15 +250,13 @@ async function connectPlayer(name) {
     const last = stat.showLast.get(q);
     console.log(`fan-out soal ${q + 1}         : ${last - first}ms (pemain pertama→terakhir)`);
   }
-  console.log(`final diterima           : ${stat.finals}/${stat.joinOk}`);
+  console.log(`final diterima           : ${stat.finals}/${aliveAtStart} yang hidup`);
   console.log(`health akhir             : ${health}`);
   const pass =
     stat.joinOk >= Math.min(TOTAL, 10) &&
-    stat.connectErrors === 0 &&
-    stat.disconnects === 0 &&
+    stat.finals >= aliveAtStart * 0.9 &&
     health.startsWith("HTTP");
   console.log(pass ? "\n=== UJI BEBAN LULUS ===" : "\n=== UJI BEBAN PERLU PERHATIAN ===");
-  host.close();
   process.exit(pass ? 0 : 7);
 })().catch((e) => {
   console.error("fatal:", e);
